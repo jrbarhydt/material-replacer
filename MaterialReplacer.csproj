@@ -1,0 +1,43 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Where Kiln is installed. The mod compiles against the Kiln DLLs there, so it always matches the Kiln you run.
+       Another install: dotnet build -p:KilnDir="D:\Games\Enshrouded\kiln" -->
+  <PropertyGroup>
+    <KilnDir Condition="'$(KilnDir)' == ''">J:\SteamLibrary\steamapps\common\Enshrouded\kiln</KilnDir>
+    <KilnHost>$(KilnDir)\host</KilnHost>
+    <KilnModId>material-replacer</KilnModId>
+    <RootNamespace>MaterialReplacer</RootNamespace>
+    <AssemblyName>MaterialReplacer</AssemblyName>
+    <Version>0.1.0</Version>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <EnableDynamicLoading>true</EnableDynamicLoading>
+    <GenerateRuntimeConfigurationFiles>false</GenerateRuntimeConfigurationFiles>
+    <GenerateDependencyFile>false</GenerateDependencyFile>
+    <CopyLocalLockFileAssemblies>false</CopyLocalLockFileAssemblies>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- The Kiln parts the mod uses. They load from kiln\host at run time, so they are never copied into the mod. -->
+    <KilnRef Include="Blocks;Build;Client;Game;Gameplay;Items;Network;Players;Rules;Ui;World" />
+    <None Include="kiln.mod.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <Target Name="AddKilnReferences" BeforeTargets="ResolveAssemblyReferences">
+    <Error Condition="!Exists('$(KilnHost)\Kiln.Api.dll')" Text="Kiln isn't at $(KilnDir). Pass -p:KilnDir=&lt;your Enshrouded folder&gt;\kiln." />
+    <ItemGroup>
+      <Reference Include="Kiln.Api" HintPath="$(KilnHost)\Kiln.Api.dll" Private="false" />
+      <Reference Include="@(KilnRef->'Kiln.%(Identity)')" HintPath="$(KilnHost)\Kiln.%(KilnRef.Identity).dll" Private="false" />
+    </ItemGroup>
+  </Target>
+
+  <!-- dotnet build -c Release -t:Deploy copies the built mod into kiln\mods\material-replacer. Nothing else in the game folder changes. -->
+  <Target Name="Deploy" DependsOnTargets="Build">
+    <ItemGroup>
+      <ModFile Include="$(OutDir)$(AssemblyName).dll;$(OutDir)$(AssemblyName).pdb;$(OutDir)kiln.mod.json" />
+    </ItemGroup>
+    <Copy SourceFiles="@(ModFile)" DestinationFolder="$(KilnDir)\mods\$(KilnModId)" />
+    <Message Importance="high" Text="Copied $(KilnModId) to $(KilnDir)\mods\$(KilnModId)" />
+  </Target>
+</Project>
