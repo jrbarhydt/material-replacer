@@ -43,4 +43,26 @@
     <Copy SourceFiles="@(ModFile)" DestinationFolder="$(KilnDir)\mods\$(KilnModId)" />
     <Message Importance="high" Text="Copied $(KilnModId) to $(KilnDir)\mods\$(KilnModId)" />
   </Target>
+
+  <!-- kiln pack (or dotnet build -c Release -t:KilnPack) makes bin\Release\material-replacer-<version>.zip holding
+       material-replacer\: the zip for Nexus and for kiln publish. The version is the manifest's. No pdb: kiln publish
+       refuses one. KilnPackageOutputPath puts the zip elsewhere. -->
+  <Target Name="KilnPack" DependsOnTargets="Build">
+    <PropertyGroup>
+      <KilnModVersion>$([System.Text.RegularExpressions.Regex]::Match($([System.IO.File]::ReadAllText('$(MSBuildProjectDirectory)\kiln.mod.json')), '"version"\s*:\s*"([^"]+)"').Groups[1].Value)</KilnModVersion>
+      <KilnPackageOutputPath Condition="'$(KilnPackageOutputPath)' == ''">$(OutDir)</KilnPackageOutputPath>
+      <KilnPackStage>$(BaseIntermediateOutputPath)kilnpack\</KilnPackStage>
+      <KilnPackZip>$([MSBuild]::EnsureTrailingSlash('$(KilnPackageOutputPath)'))$(KilnModId)-$(KilnModVersion).zip</KilnPackZip>
+    </PropertyGroup>
+    <Error Condition="'$(KilnModVersion)' == ''" Text="No version in kiln.mod.json." />
+    <ItemGroup>
+      <PackFile Include="$(OutDir)$(AssemblyName).dll;$(OutDir)kiln.mod.json;README.md;LICENSE" />
+      <PackFile Include="$(OutDir)mod-icon.png" Condition="Exists('$(OutDir)mod-icon.png')" />
+    </ItemGroup>
+    <RemoveDir Directories="$(KilnPackStage)" />
+    <Copy SourceFiles="@(PackFile)" DestinationFolder="$(KilnPackStage)$(KilnModId)" />
+    <MakeDir Directories="$(KilnPackageOutputPath)" />
+    <ZipDirectory SourceDirectory="$(KilnPackStage)" DestinationFile="$(KilnPackZip)" Overwrite="true" />
+    <Message Importance="high" Text="Packed $(KilnPackZip)" />
+  </Target>
 </Project>

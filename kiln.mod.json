@@ -7,5 +7,6 @@
   "apiVersion": "0.2.22",
   "side": "both",
   "clients": "mod",
-  "entryAssembly": "MaterialReplacer.dll"
+  "entryAssembly": "MaterialReplacer.dll",
+  "updates": { "provider": "github", "repository": "jrbarhydt/material-replacer" }
 }
