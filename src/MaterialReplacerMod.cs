@@ -7,11 +7,13 @@ namespace MaterialReplacer;
 ///
 /// In the player's game:
 ///   Replace (Shift+F): blocks become the material you'd build with now.
-///   Mode (Ctrl+B): every block inside the blueprint preview (Replace Material), or the aimed block and every block of its
-///   material touching it (Replace All).
+///   Mode (Ctrl+M): every block inside the blueprint preview (Replace Material), the aimed block and every block of its
+///   material touching it (Replace All), or every block of the aimed material within a radius (Replace Area).
 ///   Undo (Ctrl+Z): put back your last replace.
 ///   The keys work in build mode only, where hints for them sit under the game's own "F  Sample Material".
-/// The keys can be changed in the Kiln menu (Insert), Keys tab; the mode is also in the mod's config.
+///   Ctrl doesn't make the character dodge in build mode.
+/// The keys can be changed in the Kiln menu (Insert), Keys tab. The mode, which modes Ctrl+M offers, and how far Replace
+/// All and Replace Area reach are the mod's settings (<see cref="Settings"/>); the world's limits are <see cref="ServerSettings"/>.
 /// On the server: <see cref="BuildSelection"/> reads what the player has selected, <see cref="Replacer"/> does the
 /// replace, the payment and the undo.
 /// </summary>
@@ -35,11 +37,12 @@ public sealed class MaterialReplacerMod : Mod
     public override void OnLoad()
     {
         var blocks = new BlockCatalog(Log);
+        var limits = Config.Register<ServerSettings>(ConfigKind.Server);
         _selection = new BuildSelection(blocks, Log);
-        _replacer = new Replacer(blocks, _selection, Tell, Log);
+        _replacer = new Replacer(blocks, _selection, () => limits.Value, Tell, Log);
 
         // Raise the version when a message changes.
-        _channel = Network.Channel(ChannelName, "4")
+        _channel = Network.Channel(ChannelName, "5")
             .Register<ReplaceRequest>((m, ctx) => _ = _replacer.Replace(ctx.Player, m), NetDirection.ToServer)
             .Register<UndoRequest>((m, ctx) => _ = _replacer.Undo(ctx.Player), NetDirection.ToServer)
             .Register<Notice>((m, _) => Hud.Toast(m.Text, (ToastKind)m.Kind), NetDirection.ToClient)
@@ -54,7 +57,7 @@ public sealed class MaterialReplacerMod : Mod
         {
             _settings = Config.Register<Settings>(ConfigKind.Client);
             _replaceKey = KeyBindings.Register("material-replacer.replace", "Shift+F", Replace, "Replace what you're aiming at with your building material");
-            _modeKey = KeyBindings.Register("material-replacer.mode", "Ctrl+B", NextMode, "Replace the piece you aim at, or everything connected");
+            _modeKey = KeyBindings.Register("material-replacer.mode", "Ctrl+M", NextMode, "Switch between Replace Material, Replace All and Replace Area");
             _undoKey = KeyBindings.Register("material-replacer.undo", "Ctrl+Z", Undo, "Undo your last replace");
             // Build mode is a game screen of its own, where Kiln holds back letter keys unless asked. UpdateKeys
             // switches the keys on only while building, so they never take a key from chat or the rest of the game.
@@ -98,23 +101,57 @@ public sealed class MaterialReplacerMod : Mod
 
     // ---- In the player's game ----
 
-    private ReplaceMode Mode => _settings?.Value.Mode is { } mode && Enum.IsDefined(mode) ? mode : ReplaceMode.Shape;
+    /// <summary>The modes switched on in the settings, in Ctrl+M's order. Replace Material when none is.</summary>
+    private ReplaceMode[] Modes
+    {
+        get
+        {
+            if (_settings?.Value is not { } s) return [ReplaceMode.Shape];
+            var on = new List<ReplaceMode>(3);
+            if (s.ReplaceMaterialOn) on.Add(ReplaceMode.Shape);
+            if (s.ReplaceAllOn) on.Add(ReplaceMode.Connected);
+            if (s.ReplaceAreaOn) on.Add(ReplaceMode.Area);
+            return on.Count > 0 ? [.. on] : [ReplaceMode.Shape];
+        }
+    }
+
+    /// <summary>The saved mode when it's switched on, else the first mode that is.</summary>
+    private ReplaceMode Mode
+    {
+        get
+        {
+            var modes = Modes;
+            return _settings?.Value.Mode is { } mode && Array.IndexOf(modes, mode) >= 0 ? mode : modes[0];
+        }
+    }
+
+    /// <summary>How far the mode looks, in metres, from the settings. Replace Material uses the blueprint instead.</summary>
+    private float Reach => Mode switch
+    {
+        ReplaceMode.Connected => _settings?.Value.ReplaceAllReach ?? 12,
+        ReplaceMode.Area => _settings?.Value.ReplaceAreaRadius ?? 6,
+        _ => 0,
+    };
 
     private void Replace()
     {
         // Replace Material works on the blueprint preview, which the server reads: no block needs to be under the crosshair.
-        var aim = Aim(complain: Mode == ReplaceMode.Connected);
-        if (aim is null && Mode == ReplaceMode.Connected) return;
+        var mode = Mode;
+        var aimed = mode != ReplaceMode.Shape;
+        var aim = Aim(complain: aimed);
+        if (aim is null && aimed) return;
         var (at, normal, material) = aim ?? (default, (0f, 1f, 0f), (byte)0);
-        Log.Info($"replace pressed: {Mode}, aiming at material {material} at ({at.X:0.00}, {at.Y:0.00}, {at.Z:0.00})");
-        Send(new ReplaceRequest(at, normal.Item1, normal.Item2, normal.Item3, material, Mode));
+        Log.Info($"replace pressed: {mode}, reach {Reach:0.#} m, aiming at material {material} at ({at.X:0.00}, {at.Y:0.00}, {at.Z:0.00})");
+        Send(new ReplaceRequest(at, normal.Item1, normal.Item2, normal.Item3, material, mode, Reach));
     }
 
-    /// <summary>Switches the mode; the hint's label shows which. Saving a config is for the tick thread.</summary>
+    /// <summary>Moves to the next mode that's switched on; the hint's label shows which. Saving a config is for the tick thread.</summary>
     private void NextMode()
     {
         if (_settings is not { } settings) return;
-        settings.Value.Mode = Mode == ReplaceMode.Shape ? ReplaceMode.Connected : ReplaceMode.Shape;
+        var modes = Modes;
+        settings.Value.Mode = modes[(Array.IndexOf(modes, Mode) + 1) % modes.Length];
+        Log.Info($"mode: {settings.Value.Mode}");
         Context.Scheduler.Post(settings.Save);
     }
 
@@ -184,7 +221,7 @@ public sealed class MaterialReplacerMod : Mod
     private static readonly Color CapInk = new(0, 4, 19, 255);
 
     /// <summary>
-    /// "[SHIFT] + [F]  Replace Material" and "[CTRL] + [B]  Replace Mode" in the game's style, under its own
+    /// "[SHIFT] + [F]  Replace Material" and "[CTRL] + [M]  Replace Mode" in the game's style, under its own
     /// "F  Sample Material". The first is greyed while it would do nothing, the way the game greys "Undo Build Action".
     /// </summary>
     private void DrawHint(RenderFrameEvent e)
@@ -194,12 +231,18 @@ public sealed class MaterialReplacerMod : Mod
         if (!building || _current is not { } current) return;
         if (e.MenuOpen || e.Capturing) return;
 
-        var useful = Mode == ReplaceMode.Shape
+        var mode = Mode;
+        var useful = mode == ReplaceMode.Shape
             ? current.PreviewHasBlocks
             : Crosshair.TryGet(out var hit) && hit.IsHit && hit.VoxelMaterial is { } aimed && Replacer.IsBlock(aimed) && aimed != current.Material;
-        var action = Mode == ReplaceMode.Connected ? "Replace All" : "Replace Material";
+        var action = mode switch
+        {
+            ReplaceMode.Connected => "Replace All",
+            ReplaceMode.Area => $"Replace Area ({Reach:0.#} m)",
+            _ => "Replace Material",
+        };
         Line(e, HintRows[0], _replaceKey, "Shift+F", action, useful);
-        Line(e, HintRows[1], _modeKey, "Ctrl+B", "Replace Mode", true);
+        if (Modes.Length > 1) Line(e, HintRows[1], _modeKey, "Ctrl+M", "Replace Mode", true);
     }
 
     /// <summary>One hint: a cap per key of the chord with "+" between them, as the game writes "Z + SPACE", then the text.</summary>
@@ -240,6 +283,31 @@ public sealed class MaterialReplacerMod : Mod
 /// <summary>The mod's settings in the player's game (kiln/config/material-replacer-client.json, and the Kiln menu).</summary>
 public sealed class Settings
 {
-    [Comment("What Shift+F replaces: Shape (every block inside the blueprint preview) or Connected (the block you aim at and every touching block of its material). Ctrl+B switches it.")]
+    [Comment("What Shift+F replaces: Shape (every block inside the blueprint preview), Connected (the block you aim at and every touching block of its material) or Area (every block of the aimed material within the radius). Ctrl+M switches it.")]
     public ReplaceMode Mode { get; set; } = ReplaceMode.Shape;
+
+    [Comment("Ctrl+M offers Replace Material: every block inside the blueprint preview.")]
+    public bool ReplaceMaterialOn { get; set; } = true;
+
+    [Comment("Ctrl+M offers Replace All: the block you aim at and every touching block of its material.")]
+    public bool ReplaceAllOn { get; set; } = true;
+
+    [Comment("Ctrl+M offers Replace Area: every block of the aimed material within the radius, touching or not.")]
+    public bool ReplaceAreaOn { get; set; } = true;
+
+    [Comment("How far Replace All spreads from the block you aim at, in metres. The world may allow less."), Range(1, 48, 1)]
+    public float ReplaceAllReach { get; set; } = 12;
+
+    [Comment("The radius of Replace Area around the block you aim at, in metres. The world may allow less."), Range(1, 48, 0.5)]
+    public float ReplaceAreaRadius { get; set; } = 6;
+}
+
+/// <summary>The world's limits (kiln/config/material-replacer-server.json), set by whoever runs the world.</summary>
+public sealed class ServerSettings
+{
+    [Comment("The farthest Replace All and Replace Area may reach from the aimed block, in metres, whatever a player's setting says."), Range(1, 48, 1)]
+    public float MaxReach { get; set; } = 24;
+
+    [Comment("The most blocks one replace may change. Each block costs one block of the new material outside creative mode."), Range(100, 20000, 100)]
+    public int MaxBlocks { get; set; } = 4000;
 }

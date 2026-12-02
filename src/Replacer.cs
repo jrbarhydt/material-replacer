@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Numerics;
 using Kiln;
 
@@ -9,7 +10,11 @@ namespace MaterialReplacer;
 /// What a replace takes:
 ///   Replace Material (<see cref="ReplaceMode.Shape"/>): every built block inside the blueprint preview, the shape the
 ///   game shows where left-click would build. Any material but the one selected.
-///   Replace All (<see cref="ReplaceMode.Connected"/>): the aimed block and every block of its material touching it.
+///   Replace All (<see cref="ReplaceMode.Connected"/>): the aimed block and every block of its material touching it,
+///   within the player's reach setting.
+///   Replace Area (<see cref="ReplaceMode.Area"/>): every block of the aimed material within the player's radius setting.
+///   Both stay inside the aimed block's base (or outside every base) and skip protected places, so a wide replace never
+///   reaches into someone else's base. The world's settings cap the reach and the blocks per replace.
 /// What it costs:
 ///   Creative mode (/creative): nothing, and any block can be replaced.
 ///   Normal play: like building by hand. Each block costs one block of the new material, from your bag first and then the
@@ -20,11 +25,11 @@ namespace MaterialReplacer;
 /// zone keeps the player from a chest. Every item move is recorded (<see cref="Ledger"/>), so a replace or undo that fails
 /// halfway puts every item back.
 /// </summary>
-internal sealed class Replacer(BlockCatalog blocks, BuildSelection selection, Action<EntityId, string, ToastKind> tell, Logger log)
+internal sealed class Replacer(BlockCatalog blocks, BuildSelection selection, Func<ServerSettings> limits,
+    Action<EntityId, string, ToastKind> tell, Logger log)
 {
     public const string Label = "material replace";
-    private const float ConnectedReach = 12f;    // metres around the aimed block that Replace All looks at
-    private const int ConnectedLimit = 4000;     // blocks in one replace
+    private const float DefaultReach = 12f;      // metres, when a request's reach makes no sense
     private const float AimSearch = 0.5f;        // how far from the aimed point the aimed block may be
     private const double MaxReach = 40;          // metres from the player; the game's crosshair reaches 31 at most
     private const int UndoDepth = 20;
@@ -143,8 +148,8 @@ internal sealed class Replacer(BlockCatalog blocks, BuildSelection selection, Ac
             return;
         }
 
-        var picked = m.Mode == ReplaceMode.Connected
-            ? await PickConnected(player, m, to, creative)
+        var picked = m.Mode is ReplaceMode.Connected or ReplaceMode.Area
+            ? await PickAround(player, m, to, creative)
             : await PickPreview(player, current, to, creative);
         if (picked is not { } p) return;
         if (Refusal(player, p.Where) is { } no)
@@ -228,8 +233,9 @@ internal sealed class Replacer(BlockCatalog blocks, BuildSelection selection, Ac
         return new Picked(box, before, mask, middle);
     }
 
-    /// <summary>Replace All: the aimed block and every block of its material touching it.</summary>
-    private async Task<Picked?> PickConnected(EntityId player, ReplaceRequest m, byte to, bool creative)
+    /// <summary>Replace All: the aimed block and every block of its material touching it. Replace Area: every block of
+    /// the aimed material within the radius. Either way, only blocks in the aimed block's base and not protected.</summary>
+    private async Task<Picked?> PickAround(EntityId player, ReplaceRequest m, byte to, bool creative)
     {
         if (!IsBlock(m.From) || !double.IsFinite(m.At.X) || !double.IsFinite(m.At.Y) || !double.IsFinite(m.At.Z))
         {
@@ -243,17 +249,29 @@ internal sealed class Replacer(BlockCatalog blocks, BuildSelection selection, Ac
         }
         if (TooFar(player, m.At)) return null;
 
+        // How far to look: the player's setting, held to the world's limit.
+        var world = limits();
+        var reach = float.IsFinite(m.Reach) && m.Reach > 0 ? m.Reach : DefaultReach;
+        if (reach > world.MaxReach)
+        {
+            log.Info($"player {player.Value}: asked for {reach:0.#} m, the world allows {world.MaxReach:0.#} m");
+            reach = world.MaxReach;
+        }
+        var area = m.Mode == ReplaceMode.Area;
+        var clock = Stopwatch.StartNew();
+
         var normal = new Vector3(m.NormalX, m.NormalY, m.NormalZ);
         normal = float.IsFinite(normal.LengthSquared()) && normal.LengthSquared() > 0.01f ? Vector3.Normalize(normal) : Vector3.UnitY;
         var inside = new WorldPosition(m.At.X - normal.X * 0.2, m.At.Y - normal.Y * 0.2, m.At.Z - normal.Z * 0.2);
         var box = CellBox.FromCorners(
-            Build.CellOf(new WorldPosition(inside.X - ConnectedReach, inside.Y - ConnectedReach, inside.Z - ConnectedReach)),
-            Build.CellOf(new WorldPosition(inside.X + ConnectedReach, inside.Y + ConnectedReach, inside.Z + ConnectedReach)));
+            Build.CellOf(new WorldPosition(inside.X - reach, inside.Y - reach, inside.Z - reach)),
+            Build.CellOf(new WorldPosition(inside.X + reach, inside.Y + reach, inside.Z + reach)));
         if (!await Build.Load(box, TimeSpan.FromSeconds(5)) || !Build.TryRead(box, out var before))
         {
             tell(player, "That part of the world isn't loaded yet. Try again.", ToastKind.Warning);
             return null;
         }
+        var loaded = clock.ElapsedMilliseconds;
 
         // The aimed block: the nearest block of its material to the point just inside the surface.
         var seed = (X: -1, Y: -1, Z: -1);
@@ -283,31 +301,104 @@ internal sealed class Replacer(BlockCatalog blocks, BuildSelection selection, Ac
             return null;
         }
 
-        // Spread through touching blocks of the same material.
+        var home = Bases.At(CellCentre(box, seed))?.Id ?? BaseId.None;
         var mask = new bool[before.Length];
+        var skips = new Skips();
         var count = 0;
-        var queue = new Queue<(int X, int Y, int Z)>();
-        mask[box.Index(seed.X, seed.Y, seed.Z)] = true;
-        queue.Enqueue(seed);
-        while (queue.TryDequeue(out var c))
+        var tooMany = false;
+        if (area)
         {
-            if (++count > ConnectedLimit)
+            // Every block of the material whose middle is within the radius of the aimed point.
+            for (var z = 0; z < box.SizeZ && !tooMany; z++)
+            for (var y = 0; y < box.SizeY && !tooMany; y++)
+            for (var x = 0; x < box.SizeX && !tooMany; x++)
             {
-                tell(player, $"That's more than {ConnectedLimit} blocks, too many for one replace. Switch to Replace Material for one piece at a time.", ToastKind.Warning);
-                return null;
-            }
-            foreach (var (dx, dy, dz) in Neighbours)
-            {
-                var n = (X: c.X + dx, Y: c.Y + dy, Z: c.Z + dz);
-                if (n.X < 0 || n.Y < 0 || n.Z < 0 || n.X >= box.SizeX || n.Y >= box.SizeY || n.Z >= box.SizeZ) continue;
-                var j = box.Index(n.X, n.Y, n.Z);
-                if (mask[j] || before[j].Material != m.From) continue;
-                if (!creative && ProvenanceOf(box, n) != BlockProvenance.PlayerPlaced) continue;
-                mask[j] = true;
-                queue.Enqueue(n);
+                var i = box.Index(x, y, z);
+                if (before[i].Material != m.From || Distance(CellCentre(box, (x, y, z)), inside) > reach) continue;
+                if (!Keep(player, box, (x, y, z), home, creative, skips)) continue;
+                mask[i] = true;
+                tooMany = ++count > world.MaxBlocks;
             }
         }
-        return new Picked(box, before, mask, m.At);
+        else
+        {
+            // Spread through touching blocks of the same material.
+            var queue = new Queue<(int X, int Y, int Z)>();
+            mask[box.Index(seed.X, seed.Y, seed.Z)] = true;
+            queue.Enqueue(seed);
+            while (queue.TryDequeue(out var c))
+            {
+                if (tooMany = ++count > world.MaxBlocks) break;
+                foreach (var (dx, dy, dz) in Neighbours)
+                {
+                    var n = (X: c.X + dx, Y: c.Y + dy, Z: c.Z + dz);
+                    if (n.X < 0 || n.Y < 0 || n.Z < 0 || n.X >= box.SizeX || n.Y >= box.SizeY || n.Z >= box.SizeZ) continue;
+                    var j = box.Index(n.X, n.Y, n.Z);
+                    if (mask[j] || before[j].Material != m.From) continue;
+                    if (!Keep(player, box, n, home, creative, skips)) continue;
+                    mask[j] = true;
+                    queue.Enqueue(n);
+                }
+            }
+        }
+        log.Info($"player {player.Value}: {m.Mode} {reach:0.#} m in {(home.IsNone ? "no base" : $"base {home.Value}")}: " +
+                 $"{(tooMany ? $"over {world.MaxBlocks}" : count.ToString())} blocks; left alone: {skips.NotBuilt} not built by players, " +
+                 $"{skips.OtherBase} in another base or none, {skips.Protected} protected; box {box.SizeX}x{box.SizeY}x{box.SizeZ}, " +
+                 $"loaded in {loaded} ms, picked in {clock.ElapsedMilliseconds - loaded} ms");
+        if (tooMany)
+        {
+            tell(player, $"That's more than {world.MaxBlocks} blocks, too many for one replace. " +
+                         (area ? "Make the area smaller in the Kiln menu (Insert)." : "Switch to Replace Material for one piece at a time."), ToastKind.Warning);
+            return null;
+        }
+        if (skips.OtherBase + skips.Protected > 0)
+            tell(player, $"Blocks in another base or a protected place were left alone ({skips.OtherBase + skips.Protected}).", ToastKind.Info);
+        return Shrink(new Picked(box, before, mask, m.At));
+    }
+
+    private sealed class Skips
+    {
+        public int NotBuilt, OtherBase, Protected;
+    }
+
+    /// <summary>Whether a wide replace may take this cell: a block players built (unless in creative mode), in the same
+    /// base as the aimed block (or, like it, in none), where no protection zone forbids building.</summary>
+    private static bool Keep(EntityId player, CellBox box, (int X, int Y, int Z) c, BaseId home, bool creative, Skips skips)
+    {
+        if (!creative && ProvenanceOf(box, c) != BlockProvenance.PlayerPlaced) { skips.NotBuilt++; return false; }
+        var at = CellCentre(box, c);
+        if (!(Bases.At(at)?.Id ?? BaseId.None).Equals(home)) { skips.OtherBase++; return false; }
+        if (Gameplay.IsDenied(player, at, GameplayActions.Build | GameplayActions.Break, out _)) { skips.Protected++; return false; }
+        return true;
+    }
+
+    /// <summary>The same pick in the smallest box around the cells it changes, so a wide replace writes, journals and
+    /// undoes only that box and not the whole space it looked through.</summary>
+    private static Picked Shrink(Picked p)
+    {
+        var b = p.Box;
+        int x0 = int.MaxValue, y0 = int.MaxValue, z0 = int.MaxValue, x1 = -1, y1 = -1, z1 = -1;
+        for (var z = 0; z < b.SizeZ; z++)
+        for (var y = 0; y < b.SizeY; y++)
+        for (var x = 0; x < b.SizeX; x++)
+        {
+            if (!p.Mask[b.Index(x, y, z)]) continue;
+            (x0, y0, z0) = (Math.Min(x0, x), Math.Min(y0, y), Math.Min(z0, z));
+            (x1, y1, z1) = (Math.Max(x1, x), Math.Max(y1, y), Math.Max(z1, z));
+        }
+        if (x1 < 0) return p;
+        var s = CellBox.FromCorners(new CellPos(b.X + x0, b.Y + y0, b.Z + z0), new CellPos(b.X + x1, b.Y + y1, b.Z + z1));
+        var before = new Voxel[s.Count];
+        var mask = new bool[s.Count];
+        for (var z = 0; z < s.SizeZ; z++)
+        for (var y = 0; y < s.SizeY; y++)
+        for (var x = 0; x < s.SizeX; x++)
+        {
+            var from = b.Index(x + x0, y + y0, z + z0);
+            before[s.Index(x, y, z)] = p.Before[from];
+            mask[s.Index(x, y, z)] = p.Mask[from];
+        }
+        return p with { Box = s, Before = before, Mask = mask };
     }
 
     /// <summary>Gives the old blocks back, pays, writes and remembers it for undo; on any failure every item goes back.</summary>
@@ -507,7 +598,10 @@ internal sealed class Replacer(BlockCatalog blocks, BuildSelection selection, Ac
     }
 
     private static BlockProvenance ProvenanceOf(CellBox box, (int X, int Y, int Z) c) =>
-        Build.BlockAt(Build.CenterOf(new CellPos(box.X + c.X, box.Y + c.Y, box.Z + c.Z))).Info?.Provenance ?? BlockProvenance.Unknown;
+        Build.BlockAt(CellCentre(box, c)).Info?.Provenance ?? BlockProvenance.Unknown;
+
+    private static WorldPosition CellCentre(CellBox box, (int X, int Y, int Z) c) =>
+        Build.CenterOf(new CellPos(box.X + c.X, box.Y + c.Y, box.Z + c.Z));
 
     private static double Yaw(Quaternion q) =>
         Math.Atan2(2 * (q.W * q.Y + q.X * q.Z), 1 - 2 * (q.Y * q.Y + q.X * q.X)) * 180 / Math.PI;

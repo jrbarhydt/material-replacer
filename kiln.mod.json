@@ -1,8 +1,8 @@
 {
   "id": "material-replacer",
   "name": "Material Replacer",
-  "version": "0.1.0",
-  "description": "Replace the material of blocks you've already built. In build mode, press Shift+F to turn the blocks inside the blueprint into the material you have selected (Ctrl+B: everything connected to the block you aim at). Costs one block of the new material per block and gives the old ones back, or is free in creative mode.",
+  "version": "0.2.0",
+  "description": "Replace the material of blocks you've already built. In build mode, press Shift+F to turn the blocks inside the blueprint into the material you have selected. Ctrl+M switches to everything connected to the block you aim at, or every block of its material within a radius. Costs one block of the new material per block and gives the old ones back, or is free in creative mode.",
   "license": "MIT",
   "apiVersion": "0.2.22",
   "side": "both",

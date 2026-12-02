@@ -12,16 +12,19 @@ public enum ReplaceMode : byte
     Shape,
     /// <summary>Replace All: every block of the aimed material connected to the aimed one.</summary>
     Connected,
+    /// <summary>Replace Area: every block of the aimed material within a radius of the aimed one, touching or not.</summary>
+    Area,
 }
 
 /// <summary>Player to server: replace blocks of <see cref="From"/> at <see cref="At"/> (the point on the surface the
-/// crosshair hits, with the surface's <see cref="Normal"/>) with the material selected in build mode.</summary>
-public sealed record ReplaceRequest(WorldPosition At, float NormalX, float NormalY, float NormalZ, byte From, ReplaceMode Mode)
+/// crosshair hits, with the surface's <see cref="Normal"/>) with the material selected in build mode. <see cref="Reach"/>
+/// is how far Replace All and Replace Area look, in metres; the server holds it to the world's limit.</summary>
+public sealed record ReplaceRequest(WorldPosition At, float NormalX, float NormalY, float NormalZ, byte From, ReplaceMode Mode, float Reach)
     : INetMessage<ReplaceRequest>
 {
-    public void Encode(NetWriter w) => w.Position(At).Single(NormalX).Single(NormalY).Single(NormalZ).Byte(From).Byte((byte)Mode);
+    public void Encode(NetWriter w) => w.Position(At).Single(NormalX).Single(NormalY).Single(NormalZ).Byte(From).Byte((byte)Mode).Single(Reach);
     public static ReplaceRequest Decode(ref NetReader r) =>
-        new(r.Position3(), r.Single(), r.Single(), r.Single(), r.Byte(), (ReplaceMode)r.Byte());
+        new(r.Position3(), r.Single(), r.Single(), r.Single(), r.Byte(), (ReplaceMode)r.Byte(), r.Single());
 }
 
 /// <summary>Player to server: undo my last replace.</summary>
