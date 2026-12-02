@@ -12,13 +12,11 @@ public enum ReplaceMode : byte
     Shape,
     /// <summary>Replace All: every block of the aimed material connected to the aimed one.</summary>
     Connected,
-    /// <summary>Replace Area: every block of the aimed material within a radius of the aimed one, touching or not.</summary>
-    Area,
 }
 
 /// <summary>Player to server: replace blocks of <see cref="From"/> at <see cref="At"/> (the point on the surface the
 /// crosshair hits, with the surface's <see cref="Normal"/>) with the material selected in build mode. <see cref="Reach"/>
-/// is how far Replace All and Replace Area look, in metres; the server holds it to the world's limit.</summary>
+/// is how far Replace All spreads, in metres; the server holds it to the world's limit.</summary>
 public sealed record ReplaceRequest(WorldPosition At, float NormalX, float NormalY, float NormalZ, byte From, ReplaceMode Mode, float Reach)
     : INetMessage<ReplaceRequest>
 {

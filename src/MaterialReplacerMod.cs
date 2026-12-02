@@ -7,13 +7,13 @@ namespace MaterialReplacer;
 ///
 /// In the player's game:
 ///   Replace (Shift+F): blocks become the material you'd build with now.
-///   Mode (Ctrl+M): every block inside the blueprint preview (Replace Material), the aimed block and every block of its
-///   material touching it (Replace All), or every block of the aimed material within a radius (Replace Area).
+///   Mode (Ctrl+M): every block inside the blueprint preview (Replace Material), or the aimed block and every block of
+///   its material touching it (Replace All).
 ///   Undo (Ctrl+Z): put back your last replace.
 ///   The keys work in build mode only, where hints for them sit under the game's own "F  Sample Material".
 ///   Ctrl doesn't make the character dodge in build mode.
 /// The keys can be changed in the Kiln menu (Insert), Keys tab. The mode, which modes Ctrl+M offers, and how far Replace
-/// All and Replace Area reach are the mod's settings (<see cref="Settings"/>); the world's limits are <see cref="ServerSettings"/>.
+/// All reaches are the mod's settings (<see cref="Settings"/>); the world's limits are <see cref="ServerSettings"/>.
 /// On the server: <see cref="BuildSelection"/> reads what the player has selected, <see cref="Replacer"/> does the
 /// replace, the payment and the undo.
 /// </summary>
@@ -57,7 +57,7 @@ public sealed class MaterialReplacerMod : Mod
         {
             _settings = Config.Register<Settings>(ConfigKind.Client);
             _replaceKey = KeyBindings.Register("material-replacer.replace", "Shift+F", Replace, "Replace what you're aiming at with your building material");
-            _modeKey = KeyBindings.Register("material-replacer.mode", "Ctrl+M", NextMode, "Switch between Replace Material, Replace All and Replace Area");
+            _modeKey = KeyBindings.Register("material-replacer.mode", "Ctrl+M", NextMode, "Switch between Replace Material and Replace All");
             _undoKey = KeyBindings.Register("material-replacer.undo", "Ctrl+Z", Undo, "Undo your last replace");
             // Build mode is a game screen of its own, where Kiln holds back letter keys unless asked. UpdateKeys
             // switches the keys on only while building, so they never take a key from chat or the rest of the game.
@@ -107,10 +107,9 @@ public sealed class MaterialReplacerMod : Mod
         get
         {
             if (_settings?.Value is not { } s) return [ReplaceMode.Shape];
-            var on = new List<ReplaceMode>(3);
+            var on = new List<ReplaceMode>(2);
             if (s.ReplaceMaterialOn) on.Add(ReplaceMode.Shape);
             if (s.ReplaceAllOn) on.Add(ReplaceMode.Connected);
-            if (s.ReplaceAreaOn) on.Add(ReplaceMode.Area);
             return on.Count > 0 ? [.. on] : [ReplaceMode.Shape];
         }
     }
@@ -125,13 +124,8 @@ public sealed class MaterialReplacerMod : Mod
         }
     }
 
-    /// <summary>How far the mode looks, in metres, from the settings. Replace Material uses the blueprint instead.</summary>
-    private float Reach => Mode switch
-    {
-        ReplaceMode.Connected => _settings?.Value.ReplaceAllReach ?? 12,
-        ReplaceMode.Area => _settings?.Value.ReplaceAreaRadius ?? 6,
-        _ => 0,
-    };
+    /// <summary>How far Replace All spreads, in metres, from the settings. Replace Material uses the blueprint instead.</summary>
+    private float Reach => Mode == ReplaceMode.Connected ? _settings?.Value.ReplaceAllReach ?? 12 : 0;
 
     private void Replace()
     {
@@ -235,12 +229,7 @@ public sealed class MaterialReplacerMod : Mod
         var useful = mode == ReplaceMode.Shape
             ? current.PreviewHasBlocks
             : Crosshair.TryGet(out var hit) && hit.IsHit && hit.VoxelMaterial is { } aimed && Replacer.IsBlock(aimed) && aimed != current.Material;
-        var action = mode switch
-        {
-            ReplaceMode.Connected => "Replace All",
-            ReplaceMode.Area => $"Replace Area ({Reach:0.#} m)",
-            _ => "Replace Material",
-        };
+        var action = mode == ReplaceMode.Connected ? "Replace All" : "Replace Material";
         Line(e, HintRows[0], _replaceKey, "Shift+F", action, useful);
         if (Modes.Length > 1) Line(e, HintRows[1], _modeKey, "Ctrl+M", "Replace Mode", true);
     }
@@ -283,7 +272,7 @@ public sealed class MaterialReplacerMod : Mod
 /// <summary>The mod's settings in the player's game (kiln/config/material-replacer-client.json, and the Kiln menu).</summary>
 public sealed class Settings
 {
-    [Comment("What Shift+F replaces: Shape (every block inside the blueprint preview), Connected (the block you aim at and every touching block of its material) or Area (every block of the aimed material within the radius). Ctrl+M switches it.")]
+    [Comment("What Shift+F replaces: Shape (every block inside the blueprint preview) or Connected (the block you aim at and every touching block of its material). Ctrl+M switches it.")]
     public ReplaceMode Mode { get; set; } = ReplaceMode.Shape;
 
     [Comment("Ctrl+M offers Replace Material: every block inside the blueprint preview.")]
@@ -292,20 +281,14 @@ public sealed class Settings
     [Comment("Ctrl+M offers Replace All: the block you aim at and every touching block of its material.")]
     public bool ReplaceAllOn { get; set; } = true;
 
-    [Comment("Ctrl+M offers Replace Area: every block of the aimed material within the radius, touching or not.")]
-    public bool ReplaceAreaOn { get; set; } = true;
-
     [Comment("How far Replace All spreads from the block you aim at, in metres. The world may allow less."), Range(1, 48, 1)]
     public float ReplaceAllReach { get; set; } = 12;
-
-    [Comment("The radius of Replace Area around the block you aim at, in metres. The world may allow less."), Range(1, 48, 0.5)]
-    public float ReplaceAreaRadius { get; set; } = 6;
 }
 
 /// <summary>The world's limits (kiln/config/material-replacer-server.json), set by whoever runs the world.</summary>
 public sealed class ServerSettings
 {
-    [Comment("The farthest Replace All and Replace Area may reach from the aimed block, in metres, whatever a player's setting says."), Range(1, 48, 1)]
+    [Comment("The farthest Replace All may spread from the aimed block, in metres, whatever a player's setting says."), Range(1, 48, 1)]
     public float MaxReach { get; set; } = 24;
 
     [Comment("The most blocks one replace may change. Each block costs one block of the new material outside creative mode."), Range(100, 20000, 100)]

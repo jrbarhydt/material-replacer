@@ -7,14 +7,13 @@ In build mode, pick a shape and a material as usual, put the blueprint over bloc
 | Key | What it does |
 |---|---|
 | Shift+F | Replace with your selected material |
-| Ctrl+M | Switch between Replace Material, Replace All and Replace Area |
+| Ctrl+M | Switch between Replace Material and Replace All |
 | Ctrl+Z | Undo your last replace |
 
 - **Replace Material** (the default): every block inside the blueprint, the shape the game shows where left-click would build. Stairs, roofs and walls with a door or window take the whole box around them.
 - **Replace All**: the block you aim at and every touching block of its material, like a whole wall or floor.
-- **Replace Area**: every block of the aimed block's material within a radius, touching or not. Good for turning a whole building from one material into another.
 
-Replace All and Replace Area stay inside the base of the block you aim at, so they never reach into someone else's base.
+Replace All stays inside the base of the block you aim at, so it never spreads into someone else's base.
 
 The keys work in build mode only. You can change them in the Kiln menu (Insert), Keys tab.
 
@@ -22,9 +21,8 @@ The keys work in build mode only. You can change them in the Kiln menu (Insert),
 
 In the Kiln menu (Insert), or in `kiln\config\material-replacer-client.json`:
 
-- Which modes Ctrl+M switches between. Turn off the ones you don't use.
+- Which modes Ctrl+M switches between. Turn one off to keep to the other.
 - How far Replace All spreads (12 m to start with).
-- The radius of Replace Area (6 m to start with).
 
 Whoever runs the world sets its limits in `kiln\config\material-replacer-server.json`: the farthest reach (24 m) and the most blocks one replace may change (4,000).
 
