@@ -7,7 +7,7 @@
     <KilnModId>material-replacer</KilnModId>
     <RootNamespace>MaterialReplacer</RootNamespace>
     <AssemblyName>MaterialReplacer</AssemblyName>
-    <Version>0.1.0</Version>
+    <Version>0.2.0</Version>
     <TargetFramework>net10.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
@@ -22,6 +22,8 @@
     <!-- The Kiln parts the mod uses. They load from kiln\host at run time, so they are never copied into the mod. -->
     <KilnRef Include="Blocks;Build;Client;Game;Gameplay;Items;Network;Players;Rules;Ui;World" />
     <None Include="kiln.mod.json" CopyToOutputDirectory="PreserveNewest" />
+    <!-- The mod's icon in Kiln's menus: a 256 x 256 PNG at the mod folder's root (kiln-tools\icon.py makes it). -->
+    <None Include="mod-icon.png" Condition="Exists('mod-icon.png')" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <Target Name="AddKilnReferences" BeforeTargets="ResolveAssemblyReferences">
@@ -36,6 +38,7 @@
   <Target Name="Deploy" DependsOnTargets="Build">
     <ItemGroup>
       <ModFile Include="$(OutDir)$(AssemblyName).dll;$(OutDir)$(AssemblyName).pdb;$(OutDir)kiln.mod.json" />
+      <ModFile Include="$(OutDir)mod-icon.png" Condition="Exists('$(OutDir)mod-icon.png')" />
     </ItemGroup>
     <Copy SourceFiles="@(ModFile)" DestinationFolder="$(KilnDir)\mods\$(KilnModId)" />
     <Message Importance="high" Text="Copied $(KilnModId) to $(KilnDir)\mods\$(KilnModId)" />
