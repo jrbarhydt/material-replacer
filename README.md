@@ -19,12 +19,12 @@ The keys work in build mode only. You can change them in the Kiln menu (Insert),
 
 ## Settings
 
-In the Kiln menu (Insert), or in `kiln\config\material-replacer-client.json`:
+In the Kiln menu (Insert), or in `material-replacer-client.json` in Kiln's config folder (`kiln\config`, or your launcher profile's config folder):
 
 - Which modes Ctrl+M switches between. Turn one off to keep to the other.
 - How far Replace All spreads (12 m to start with).
 
-Whoever runs the world sets its limits in `kiln\config\material-replacer-server.json`: the farthest reach (24 m) and the most blocks one replace may change (4,000).
+Whoever runs the world sets its limits in `material-replacer-server.json`, in the same folder: the farthest reach (24 m) and the most blocks one replace may change (4,000).
 
 ## Cost
 
@@ -36,9 +36,9 @@ In Kiln's creative mode, replacing is free and works on any block.
 
 ## Install
 
-The world needs Kiln and this mod, and so does every player who wants to replace blocks. Players without it can still join and see the result.
+The world and every player who joins it need Kiln and this mod.
 
-Copy `MaterialReplacer.dll`, `MaterialReplacer.pdb` and `kiln.mod.json` into `<Enshrouded>\kiln\mods\material-replacer\`.
+Add the zip in the Kiln Launcher, or unpack it into `<Enshrouded>\kiln\mods\`, so the files end up in `kiln\mods\material-replacer\`.
 
 ## Build
 
