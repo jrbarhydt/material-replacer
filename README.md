@@ -10,10 +10,8 @@ In build mode, pick a shape and a material as usual, put the blueprint over bloc
 | Ctrl+M | Switch between Replace Material and Replace All |
 | Ctrl+Z | Undo your last replace |
 
-- **Replace Material** (the default): every block inside the blueprint, the shape the game shows where left-click would build. Stairs, roofs and walls with a door or window take the whole box around them.
-- **Replace All**: the block you aim at and every touching block of its material, like a whole wall or floor.
-
-Replace All stays inside the base of the block you aim at, so it never spreads into someone else's base.
+- **Replace Material** (the default): changes every block inside the blueprint preview, the ghost shape the game shows before you build. For stairs, roofs and walls with a door or window, it covers the whole box around the shape.
+- **Replace All**: changes the block you're aiming at and every connected block of the same material, such as a whole wall or floor. It stops at the edge of that block's base, so it never spreads into someone else's.
 
 The keys work in build mode only. You can change them in the Kiln menu (Insert), Keys tab.
 
