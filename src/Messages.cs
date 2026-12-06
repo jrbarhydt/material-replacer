@@ -39,10 +39,10 @@ public sealed record Notice(string Text, byte Kind) : INetMessage<Notice>
     public static Notice Decode(ref NetReader r) => new(r.String(300), r.Byte());
 }
 
-/// <summary>Server to player, when it changes: whether they're in build mode, the block material selected there, and
-/// whether the blueprint preview holds blocks Replace Material would change.</summary>
-public sealed record Selection(bool Building, byte Material, string Name, bool PreviewHasBlocks) : INetMessage<Selection>
+/// <summary>Server to player, when it changes: whether they're in build mode, the block material selected there,
+/// whether the blueprint preview holds blocks Replace Material would change, and how many replaces they can undo.</summary>
+public sealed record Selection(bool Building, byte Material, string Name, bool PreviewHasBlocks, byte Undos) : INetMessage<Selection>
 {
-    public void Encode(NetWriter w) => w.Bool(Building).Byte(Material).String(Name).Bool(PreviewHasBlocks);
-    public static Selection Decode(ref NetReader r) => new(r.Bool(), r.Byte(), r.String(120), r.Bool());
+    public void Encode(NetWriter w) => w.Bool(Building).Byte(Material).String(Name).Bool(PreviewHasBlocks).Byte(Undos);
+    public static Selection Decode(ref NetReader r) => new(r.Bool(), r.Byte(), r.String(120), r.Bool(), r.Byte());
 }

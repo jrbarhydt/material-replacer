@@ -49,6 +49,9 @@ internal sealed class Replacer(BlockCatalog blocks, BuildSelection selection, Fu
 
     public string NameOf(byte material) => blocks.NameOf(material);
 
+    /// <summary>How many of the player's replaces can be undone (at most <see cref="UndoDepth"/>).</summary>
+    public int UndoCount(EntityId player) => _done.TryGetValue(player, out var list) ? list.Count : 0;
+
     public Task Replace(EntityId player, ReplaceRequest m)
     {
         log.Info($"player {player.Value}: {m.Mode}, aiming at {(IsBlock(m.From) ? NameOf(m.From) : "no block")} " +

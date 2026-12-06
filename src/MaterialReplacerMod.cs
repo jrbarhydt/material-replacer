@@ -42,7 +42,7 @@ public sealed class MaterialReplacerMod : Mod
         _replacer = new Replacer(blocks, _selection, () => limits.Value, Tell, Log);
 
         // Raise the version when a message changes.
-        _channel = Network.Channel(ChannelName, "5")
+        _channel = Network.Channel(ChannelName, "6")
             .Register<ReplaceRequest>((m, ctx) => _ = _replacer.Replace(ctx.Player, m), NetDirection.ToServer)
             .Register<UndoRequest>((m, ctx) => _ = _replacer.Undo(ctx.Player), NetDirection.ToServer)
             .Register<Notice>((m, _) => Hud.Toast(m.Text, (ToastKind)m.Kind), NetDirection.ToClient)
@@ -93,7 +93,7 @@ public sealed class MaterialReplacerMod : Mod
         {
             var now = _selection!.Read(player.Entity);
             var message = new Selection(now.Building, now.Material, now.Material == 0 ? "" : _replacer!.NameOf(now.Material),
-                now.Building && _replacer!.PreviewHasBlocks(now));
+                now.Building && _replacer!.PreviewHasBlocks(now), (byte)Math.Min(255, _replacer!.UndoCount(player.Entity)));
             if (_told.TryGetValue(player.Entity, out var had) && had == message) continue;
             if (_channel!.SendTo(player.Entity, message)) _told[player.Entity] = message;
         }
@@ -198,10 +198,11 @@ public sealed class MaterialReplacerMod : Mod
     // ---- The hints (render thread) ----
 
     // Measured on the game's build hints at 2560 x 1440, in screen heights: from the middle of the screen to the left
-    // of the "F" key of "Sample Material", and from the bottom of the screen to the middle of each of our two lines.
-    // The lines are spaced like the game's list on the right ("First Person Mode", "Fly Mode").
+    // of the "F" key of "Sample Material", and from the bottom of the screen to the middle of each of our lines.
+    // The lines are spaced like the game's list on the right ("First Person Mode", "Fly Mode"); the third is one more
+    // step down, level with the hotbar's later slots.
     private const float HintLeft = 0.2951f;
-    private static readonly float[] HintRows = [0.1458f, 0.1174f];
+    private static readonly float[] HintRows = [0.1458f, 0.1174f, 0.0890f];
     private const float CapHeight = 0.0194f;    // a key cap: 28 px
     private const float CapRound = 0.0028f;
     private const float CapLetters = 0.0190f;   // the font size that makes a cap's letters 14 px high
@@ -215,8 +216,9 @@ public sealed class MaterialReplacerMod : Mod
     private static readonly Color CapInk = new(0, 4, 19, 255);
 
     /// <summary>
-    /// "[SHIFT] + [F]  Replace Material" and "[CTRL] + [M]  Replace Mode" in the game's style, under its own
-    /// "F  Sample Material". The first is greyed while it would do nothing, the way the game greys "Undo Build Action".
+    /// "[SHIFT] + [F]  Replace Material", "[CTRL] + [M]  Replace Mode" and "[CTRL] + [Z]  Undo Replace" in the game's
+    /// style, under its own "F  Sample Material". Replace is greyed while it would do nothing, and Undo while there's
+    /// nothing to undo, the way the game greys "Undo Build Action". Without a second mode, Undo moves up a row.
     /// </summary>
     private void DrawHint(RenderFrameEvent e)
     {
@@ -230,8 +232,10 @@ public sealed class MaterialReplacerMod : Mod
             ? current.PreviewHasBlocks
             : Crosshair.TryGet(out var hit) && hit.IsHit && hit.VoxelMaterial is { } aimed && Replacer.IsBlock(aimed) && aimed != current.Material;
         var action = mode == ReplaceMode.Connected ? "Replace All" : "Replace Material";
-        Line(e, HintRows[0], _replaceKey, "Shift+F", action, useful);
-        if (Modes.Length > 1) Line(e, HintRows[1], _modeKey, "Ctrl+M", "Replace Mode", true);
+        var row = 0;
+        Line(e, HintRows[row++], _replaceKey, "Shift+F", action, useful);
+        if (Modes.Length > 1) Line(e, HintRows[row++], _modeKey, "Ctrl+M", "Replace Mode", true);
+        Line(e, HintRows[row], _undoKey, "Ctrl+Z", "Undo Replace", current.Undos > 0);
     }
 
     /// <summary>One hint: a cap per key of the chord with "+" between them, as the game writes "Z + SPACE", then the text.</summary>
