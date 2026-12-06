@@ -299,4 +299,7 @@ public sealed class ServerSettings
 
     [Comment("The most blocks one replace may change. Each block costs one block of the new material outside creative mode."), Range(100, 20000, 100)]
     public int MaxBlocks { get; set; } = 4000;
+
+    [Comment("Players may also replace the world's own blocks, such as ruins, inside a base. Each costs one block of the new material and gives nothing back. Creative mode can always.")]
+    public bool ReplaceWorldBlocks { get; set; } = false;
 }

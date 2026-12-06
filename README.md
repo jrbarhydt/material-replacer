@@ -22,11 +22,13 @@ In the Kiln menu (Insert), or in `material-replacer-client.json` in Kiln's confi
 - Which modes Ctrl+M switches between. Turn one off to keep to the other.
 - How far Replace All spreads (12 m to start with).
 
-Whoever runs the world sets its limits in `material-replacer-server.json`, in the same folder: the farthest reach (24 m) and the most blocks one replace may change (4,000).
+Whoever runs the world sets its limits in `material-replacer-server.json`, in the same folder: the farthest reach (24 m), the most blocks one replace may change (4,000), and whether players may replace the world's own blocks, such as ruins (off).
 
 ## Cost
 
 It works like building by hand. Each block you replace costs one block of the new material, taken from your bag first and then the base's Magic chests. You get the old block back. Only blocks you built can be replaced, not the world's ruins. Undo trades the blocks back too.
+
+If the world allows it, the world's own blocks can be replaced too, but only inside a base. They cost the same, and you get nothing back for them.
 
 Inside a base, you need the server's right to edit bases, and Kiln's protected bases keep strangers out. The base's chests are used only if you may open its inventories. If anything goes wrong halfway, every block goes back where it came from.
 

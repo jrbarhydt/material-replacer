@@ -18,7 +18,8 @@ namespace MaterialReplacer;
 ///   Creative mode (/creative): nothing, and any block can be replaced.
 ///   Normal play: like building by hand. Each block costs one block of the new material, from your bag first and then the
 ///   base's Magic chests, and gives back one block of its old material. Only blocks players built are replaced; the
-///   world's ruins are left alone. Undo trades the blocks back.
+///   world's ruins are left alone, unless the world's settings allow them (<see cref="ServerSettings.ReplaceWorldBlocks"/>):
+///   then inside a base they cost the same and give nothing back. Undo trades the blocks back.
 /// Who may: inside a base, only players whose user group may edit bases, and never where a Kiln protection zone (a
 /// protected base) denies building. The base's chests are used only by players who may open its inventories and where no
 /// zone keeps the player from a chest. Every item move is recorded (<see cref="Ledger"/>), so a replace or undo that fails
@@ -35,8 +36,9 @@ internal sealed class Replacer(BlockCatalog blocks, BuildSelection selection, Fu
     private const double FixedOne = 4294967296.0;   // the game's positions are 32.32 fixed-point metres
 
     /// <summary>One replace, so undo can trade the blocks back: each changed cell (its index in the box) and its old
-    /// material, and where it was (its base is looked up again at undo: a base's id changes when its altars do).</summary>
-    private sealed record Done(long JournalId, CellBox Box, (int Index, byte Old)[] Cells, byte To, bool Paid, WorldPosition At);
+    /// material, whether it was the world's own (nothing was given back for it), and where it was (its base is looked up
+    /// again at undo: a base's id changes when its altars do).</summary>
+    private sealed record Done(long JournalId, CellBox Box, (int Index, byte Old, bool World)[] Cells, byte To, bool Paid, WorldPosition At);
 
     private readonly Dictionary<EntityId, List<Done>> _done = [];
     private readonly HashSet<EntityId> _busy = [];
@@ -196,7 +198,7 @@ internal sealed class Replacer(BlockCatalog blocks, BuildSelection selection, Fu
             tell(player, no, ToastKind.Warning);
             return;
         }
-        await Commit(player, p.Box, p.Before, p.Mask, to, toItem, creative, p.Where);
+        await Commit(player, p, to, toItem, creative);
     }
 
     // ---- Who may ----
@@ -222,7 +224,16 @@ internal sealed class Replacer(BlockCatalog blocks, BuildSelection selection, Fu
             .ToList();
     }
 
-    private readonly record struct Picked(CellBox Box, Voxel[] Before, bool[] Mask, WorldPosition Where);
+    /// <summary>The cells a replace takes (<see cref="Mask"/>), and which of them are the world's own (<see cref="World"/>:
+    /// paid for, but nothing given back).</summary>
+    private readonly record struct Picked(CellBox Box, Voxel[] Before, bool[] Mask, bool[] World, WorldPosition Where);
+
+    /// <summary>Whether a block the world placed may be taken here: the world's settings allow it and it's in a base.</summary>
+    private bool WorldBlockAllowed(WorldPosition at) => limits().ReplaceWorldBlocks && Bases.At(at) is not null;
+
+    private string WorldBlocksRefused => limits().ReplaceWorldBlocks
+        ? "The world's own blocks can only be replaced inside a base."
+        : "Only blocks you built can be replaced, not the world's own.";
 
     /// <summary>Replace Material: every built block in the blueprint preview but the selected material.</summary>
     private async Task<Picked?> PickPreview(EntityId player, BuildSelection.Current current, byte to, bool creative)
@@ -244,6 +255,7 @@ internal sealed class Replacer(BlockCatalog blocks, BuildSelection selection, Fu
         }
 
         var mask = new bool[before.Length];
+        var world = new bool[before.Length];
         int count = 0, ruins = 0, unsure = 0;
         for (var z = 0; z < box.SizeZ; z++)
         for (var y = 0; y < box.SizeY; y++)
@@ -255,21 +267,27 @@ internal sealed class Replacer(BlockCatalog blocks, BuildSelection selection, Fu
             if (!creative)
             {
                 var provenance = ProvenanceOf(box, (x, y, z));
-                if (provenance == BlockProvenance.Natural) { ruins++; continue; }
-                if (provenance != BlockProvenance.PlayerPlaced) { unsure++; continue; }
+                if (provenance == BlockProvenance.Natural)
+                {
+                    if (!WorldBlockAllowed(CellCentre(box, (x, y, z)))) { ruins++; continue; }
+                    world[i] = true;
+                }
+                else if (provenance != BlockProvenance.PlayerPlaced) { unsure++; continue; }
             }
             mask[i] = true;
             count++;
         }
+        log.Info($"player {player.Value}: blueprint takes {count} blocks ({world.Count(w => w)} the world's own); " +
+                 $"left alone: {ruins} the world's own, {unsure} unknown");
         if (count == 0)
         {
             tell(player,
                 unsure > 0 ? "Kiln can't tell whether you built these blocks, so they weren't replaced."
-                : ruins > 0 ? "Only blocks you built can be replaced, not the world's own."
+                : ruins > 0 ? WorldBlocksRefused
                 : $"Nothing in the blueprint to replace with {NameOf(to)}.", ToastKind.Info);
             return null;
         }
-        return new Picked(box, before, mask, middle);
+        return new Picked(box, before, mask, world, middle);
     }
 
     /// <summary>Replace All: the aimed block and every block of its material touching it, within the reach, in the
@@ -289,12 +307,12 @@ internal sealed class Replacer(BlockCatalog blocks, BuildSelection selection, Fu
         if (TooFar(player, m.At)) return null;
 
         // How far to look: the player's setting, held to the world's limit.
-        var world = limits();
+        var limit = limits();
         var reach = float.IsFinite(m.Reach) && m.Reach > 0 ? m.Reach : DefaultReach;
-        if (reach > world.MaxReach)
+        if (reach > limit.MaxReach)
         {
-            log.Info($"player {player.Value}: asked for {reach:0.#} m, the world allows {world.MaxReach:0.#} m");
-            reach = world.MaxReach;
+            log.Info($"player {player.Value}: asked for {reach:0.#} m, the world allows {limit.MaxReach:0.#} m");
+            reach = limit.MaxReach;
         }
         var clock = Stopwatch.StartNew();
 
@@ -331,16 +349,19 @@ internal sealed class Replacer(BlockCatalog blocks, BuildSelection selection, Fu
             tell(player, "Nothing to replace there.", ToastKind.Info);
             return null;
         }
-        if (!creative && ProvenanceOf(box, seed) is var own and not BlockProvenance.PlayerPlaced)
+        var own = creative ? BlockProvenance.PlayerPlaced : ProvenanceOf(box, seed);
+        if (own == BlockProvenance.Unknown || own == BlockProvenance.Natural && !WorldBlockAllowed(CellCentre(box, seed)))
         {
             tell(player, own == BlockProvenance.Natural
-                ? "Only blocks you built can be replaced, not the world's own."
+                ? WorldBlocksRefused
                 : "Kiln can't tell whether you built this block, so it wasn't replaced.", ToastKind.Info);
             return null;
         }
 
         var home = Bases.At(CellCentre(box, seed))?.Id ?? BaseId.None;
         var mask = new bool[before.Length];
+        var world = new bool[before.Length];
+        world[box.Index(seed.X, seed.Y, seed.Z)] = own == BlockProvenance.Natural;
         var skips = new Skips();
         var count = 0;
         var tooMany = false;
@@ -351,30 +372,32 @@ internal sealed class Replacer(BlockCatalog blocks, BuildSelection selection, Fu
         queue.Enqueue(seed);
         while (queue.TryDequeue(out var c))
         {
-            if (tooMany = ++count > world.MaxBlocks) break;
+            if (tooMany = ++count > limit.MaxBlocks) break;
             foreach (var (dx, dy, dz) in Neighbours)
             {
                 var n = (X: c.X + dx, Y: c.Y + dy, Z: c.Z + dz);
                 if (n.X < 0 || n.Y < 0 || n.Z < 0 || n.X >= box.SizeX || n.Y >= box.SizeY || n.Z >= box.SizeZ) continue;
                 var j = box.Index(n.X, n.Y, n.Z);
                 if (mask[j] || before[j].Material != m.From) continue;
-                if (!Keep(player, box, n, home, creative, skips)) continue;
+                if (Keep(player, box, n, home, creative, skips) is not { } isWorld) continue;
                 mask[j] = true;
+                world[j] = isWorld;
                 queue.Enqueue(n);
             }
         }
         log.Info($"player {player.Value}: {m.Mode} {reach:0.#} m in {(home.IsNone ? "no base" : $"base {home.Value}")}: " +
-                 $"{(tooMany ? $"over {world.MaxBlocks}" : count.ToString())} blocks; left alone: {skips.NotBuilt} not built by players, " +
+                 $"{(tooMany ? $"over {limit.MaxBlocks}" : count.ToString())} blocks ({world.Count(w => w)} the world's own); " +
+                 $"left alone: {skips.NotBuilt} not built by players, " +
                  $"{skips.OtherBase} in another base or none, {skips.Protected} protected; box {box.SizeX}x{box.SizeY}x{box.SizeZ}, " +
                  $"loaded in {loaded} ms, picked in {clock.ElapsedMilliseconds - loaded} ms");
         if (tooMany)
         {
-            tell(player, $"That's more than {world.MaxBlocks} blocks, too many for one replace. Switch to Replace Material for one piece at a time.", ToastKind.Warning);
+            tell(player, $"That's more than {limit.MaxBlocks} blocks, too many for one replace. Switch to Replace Material for one piece at a time.", ToastKind.Warning);
             return null;
         }
         if (skips.OtherBase + skips.Protected > 0)
             tell(player, $"Blocks in another base or a protected place were left alone ({skips.OtherBase + skips.Protected}).", ToastKind.Info);
-        return Shrink(new Picked(box, before, mask, m.At));
+        return Shrink(new Picked(box, before, mask, world, m.At));
     }
 
     private sealed class Skips
@@ -382,15 +405,18 @@ internal sealed class Replacer(BlockCatalog blocks, BuildSelection selection, Fu
         public int NotBuilt, OtherBase, Protected;
     }
 
-    /// <summary>Whether Replace All may take this cell: a block players built (unless in creative mode), in the same
-    /// base as the aimed block (or, like it, in none), where no protection zone forbids building.</summary>
-    private static bool Keep(EntityId player, CellBox box, (int X, int Y, int Z) c, BaseId home, bool creative, Skips skips)
+    /// <summary>Whether Replace All may take this cell: a block players built (or, where the world's settings allow, one
+    /// the world placed, in a base; any block in creative mode), in the same base as the aimed block (or, like it, in
+    /// none), where no protection zone forbids building. Null when it may not; else whether it's the world's own.</summary>
+    private bool? Keep(EntityId player, CellBox box, (int X, int Y, int Z) c, BaseId home, bool creative, Skips skips)
     {
-        if (!creative && ProvenanceOf(box, c) != BlockProvenance.PlayerPlaced) { skips.NotBuilt++; return false; }
+        var own = creative ? BlockProvenance.PlayerPlaced : ProvenanceOf(box, c);
+        var isWorld = own == BlockProvenance.Natural && limits().ReplaceWorldBlocks && !home.IsNone;
+        if (own != BlockProvenance.PlayerPlaced && !isWorld) { skips.NotBuilt++; return null; }
         var at = CellCentre(box, c);
-        if (!(Bases.At(at)?.Id ?? BaseId.None).Equals(home)) { skips.OtherBase++; return false; }
-        if (Gameplay.IsDenied(player, at, GameplayActions.Build | GameplayActions.Break, out _)) { skips.Protected++; return false; }
-        return true;
+        if (!(Bases.At(at)?.Id ?? BaseId.None).Equals(home)) { skips.OtherBase++; return null; }
+        if (Gameplay.IsDenied(player, at, GameplayActions.Build | GameplayActions.Break, out _)) { skips.Protected++; return null; }
+        return isWorld;
     }
 
     /// <summary>The same pick in the smallest box around the cells it changes, so a replace writes, journals and undoes
@@ -411,6 +437,7 @@ internal sealed class Replacer(BlockCatalog blocks, BuildSelection selection, Fu
         var s = CellBox.FromCorners(new CellPos(b.X + x0, b.Y + y0, b.Z + z0), new CellPos(b.X + x1, b.Y + y1, b.Z + z1));
         var before = new Voxel[s.Count];
         var mask = new bool[s.Count];
+        var world = new bool[s.Count];
         for (var z = 0; z < s.SizeZ; z++)
         for (var y = 0; y < s.SizeY; y++)
         for (var x = 0; x < s.SizeX; x++)
@@ -418,13 +445,16 @@ internal sealed class Replacer(BlockCatalog blocks, BuildSelection selection, Fu
             var from = b.Index(x + x0, y + y0, z + z0);
             before[s.Index(x, y, z)] = p.Before[from];
             mask[s.Index(x, y, z)] = p.Mask[from];
+            world[s.Index(x, y, z)] = p.World[from];
         }
-        return p with { Box = s, Before = before, Mask = mask };
+        return p with { Box = s, Before = before, Mask = mask, World = world };
     }
 
-    /// <summary>Gives the old blocks back, pays, writes and remembers it for undo; on any failure every item goes back.</summary>
-    private async Task Commit(EntityId player, CellBox box, Voxel[] before, bool[] mask, byte to, ItemInfo? toItem, bool creative, WorldPosition at)
+    /// <summary>Gives the old blocks back (not the world's own), pays, writes and remembers it for undo; on any failure
+    /// every item goes back.</summary>
+    private async Task Commit(EntityId player, Picked p, byte to, ItemInfo? toItem, bool creative)
     {
+        var (box, before, mask, world, at) = (p.Box, p.Before, p.Mask, p.World, p.Where);
         var after = (Voxel[])before.Clone();
         var olds = new Dictionary<byte, int>();
         var count = 0;
@@ -432,7 +462,7 @@ internal sealed class Replacer(BlockCatalog blocks, BuildSelection selection, Fu
         {
             if (!mask[i]) continue;
             after[i] = Voxel.Of(to, before[i].Fill);   // a building block's fill is its paint: keep it
-            olds[before[i].Material] = olds.GetValueOrDefault(before[i].Material) + 1;
+            if (!world[i]) olds[before[i].Material] = olds.GetValueOrDefault(before[i].Material) + 1;
             count++;
         }
 
@@ -440,7 +470,7 @@ internal sealed class Replacer(BlockCatalog blocks, BuildSelection selection, Fu
         var options = new BuildOptions { Actor = player, Flags = BuildFlags.InBases | BuildFlags.RespectZones, Label = Label };
         var owner = Build.JournalOwner(options);
         var newestBefore = Newest(owner);
-        var changed = new List<(int Index, byte Old)>();
+        var changed = new List<(int Index, byte Old, bool World)>();
         try
         {
             if (!creative)
@@ -484,7 +514,7 @@ internal sealed class Replacer(BlockCatalog blocks, BuildSelection selection, Fu
             // What really changed, cell by cell, read back.
             var readBack = Build.TryRead(box, out var now);
             for (var i = 0; i < mask.Length; i++)
-                if (mask[i] && (!readBack || now[i].Material == to)) changed.Add((i, before[i].Material));
+                if (mask[i] && (!readBack || now[i].Material == to)) changed.Add((i, before[i].Material, world[i]));
         }
         catch
         {
@@ -499,7 +529,7 @@ internal sealed class Replacer(BlockCatalog blocks, BuildSelection selection, Fu
             await ledger.Put(player, chests, toItem!.Id, count - changed.Count, notify: false);
             foreach (var (material, n) in olds)
             {
-                var extra = n - changed.Count(c => c.Old == material);
+                var extra = n - changed.Count(c => c.Old == material && !c.World);
                 if (extra > 0 && blocks.ItemFor(material) is { } oldItem)
                     await ledger.Take(player, ChestsFor(player, at, deposit: false), oldItem.Id, extra);
             }
@@ -541,8 +571,9 @@ internal sealed class Replacer(BlockCatalog blocks, BuildSelection selection, Fu
         {
             if (last.Paid && ours.Length > 0)
             {
-                // The old blocks go back into the wall, the new ones come out of it: take the old, make room for the new.
-                foreach (var group in ours.GroupBy(c => c.Old))
+                // The old blocks go back into the wall, the new ones come out of it: take the old (not the world's own:
+                // those weren't given), make room for the new.
+                foreach (var group in ours.Where(c => !c.World).GroupBy(c => c.Old))
                 {
                     if (blocks.ItemFor(group.Key) is not { } oldItem) continue;
                     var short_ = await ledger.Take(player, ChestsFor(player, last.At, deposit: false), oldItem.Id, group.Count());
@@ -587,9 +618,9 @@ internal sealed class Replacer(BlockCatalog blocks, BuildSelection selection, Fu
                 : ours;
             if (restored.Length < ours.Length)
             {
-                foreach (var group in ours.GroupBy(c => c.Old))
+                foreach (var group in ours.Where(c => !c.World).GroupBy(c => c.Old))
                 {
-                    var back = group.Count() - restored.Count(c => c.Old == group.Key);
+                    var back = group.Count() - restored.Count(c => c.Old == group.Key && !c.World);
                     if (back > 0 && blocks.ItemFor(group.Key) is { } oldItem)
                         await ledger.Put(player, ChestsFor(player, last.At, deposit: true), oldItem.Id, back, notify: false);
                 }
