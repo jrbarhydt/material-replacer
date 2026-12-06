@@ -301,5 +301,5 @@ public sealed class ServerSettings
     public int MaxBlocks { get; set; } = 4000;
 
     [Comment("Players may also replace the world's own blocks, such as ruins, inside a base. Each costs one block of the new material and gives nothing back. Creative mode can always.")]
-    public bool ReplaceWorldBlocks { get; set; } = false;
+    public bool ReplaceWorldBlocks { get; set; } = true;
 }
