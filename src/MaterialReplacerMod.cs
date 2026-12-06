@@ -199,10 +199,13 @@ public sealed class MaterialReplacerMod : Mod
 
     // Measured on the game's build hints at 2560 x 1440, in screen heights: from the middle of the screen to the left
     // of the "F" key of "Sample Material", and from the bottom of the screen to the middle of each of our lines.
-    // The lines are spaced like the game's list on the right ("First Person Mode", "Fly Mode"); the third is one more
-    // step down, level with the hotbar's later slots.
+    // Replace sits just under "Sample Material", whose key it shares. The Ctrl lines stack above "Sample Material",
+    // spaced like the game's list on the right ("First Person Mode", "Fly Mode"), clear of the hotbar below and of the
+    // game's own list to the right.
     private const float HintLeft = 0.2951f;
-    private static readonly float[] HintRows = [0.1458f, 0.1174f, 0.0890f];
+    private const float ReplaceRow = 0.1542f;
+    private const float UndoRow = 0.2153f;
+    private const float ModeRow = 0.2438f;
     private const float CapHeight = 0.0194f;    // a key cap: 28 px
     private const float CapRound = 0.0028f;
     private const float CapLetters = 0.0190f;   // the font size that makes a cap's letters 14 px high
@@ -232,10 +235,9 @@ public sealed class MaterialReplacerMod : Mod
             ? current.PreviewHasBlocks
             : Crosshair.TryGet(out var hit) && hit.IsHit && hit.VoxelMaterial is { } aimed && Replacer.IsBlock(aimed) && aimed != current.Material;
         var action = mode == ReplaceMode.Connected ? "Replace All" : "Replace Material";
-        var row = 0;
-        Line(e, HintRows[row++], _replaceKey, "Shift+F", action, useful);
-        if (Modes.Length > 1) Line(e, HintRows[row++], _modeKey, "Ctrl+M", "Replace Mode", true);
-        Line(e, HintRows[row], _undoKey, "Ctrl+Z", "Undo Replace", current.Undos > 0);
+        Line(e, ReplaceRow, _replaceKey, "Shift+F", action, useful);
+        Line(e, UndoRow, _undoKey, "Ctrl+Z", "Undo Replace", current.Undos > 0);
+        if (Modes.Length > 1) Line(e, ModeRow, _modeKey, "Ctrl+M", "Replace Mode", true);
     }
 
     /// <summary>One hint: a cap per key of the chord with "+" between them, as the game writes "Z + SPACE", then the text.</summary>
