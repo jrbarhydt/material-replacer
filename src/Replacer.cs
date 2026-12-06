@@ -53,7 +53,44 @@ internal sealed class Replacer(BlockCatalog blocks, BuildSelection selection, Fu
     {
         log.Info($"player {player.Value}: {m.Mode}, aiming at {(IsBlock(m.From) ? NameOf(m.From) : "no block")} " +
                  $"at ({m.At.X:0.00}, {m.At.Y:0.00}, {m.At.Z:0.00}), surface facing ({m.NormalX:0.00}, {m.NormalY:0.00}, {m.NormalZ:0.00})");
+        TraceCursors(player);
         return Once(player, () => ReplaceCore(player, m));
+    }
+
+    /// <summary>
+    /// For the fly-mode test: the three places a replace could aim from, side by side. The cursor entity (the blueprint
+    /// preview Replace Material uses), the cursor the player's game sent this step (<c>PlayerInput.fromClient.cursorInput</c>,
+    /// what the game builds at), and, in the line before, the crosshair point Replace All uses.
+    /// </summary>
+    private void TraceCursors(EntityId player)
+    {
+        try
+        {
+            var who = Players.Find(player);
+            var flying = who is not null && (who.Is(PlayerStateId.LocomotionBuildingFlying) || who.Is(PlayerStateId.InputBuildingModeFly));
+            var current = selection.Read(player);
+            var entity = current.Cursor != 0 && World.TryRead<Ecs.CurrentTransform>(new EntityId(current.Cursor), "CurrentTransform", out var t)
+                ? Describe(t.transform)
+                : "none";
+            var sent = World.TryRead<Ecs.PlayerInput>(player, "PlayerInput", out var input)
+                ? $"primary {Describe(input.fromClient.cursorInput.primaryTransform)} flags {input.fromClient.cursorInput.primaryFlags}, " +
+                  $"secondary {Describe(input.fromClient.cursorInput.secondaryTransform)}, " +
+                  $"hovered material {input.fromClient.cursorInput.hoveredVoxelMaterialId}"
+                : "unreadable";
+            log.Info($"player {player.Value}: cursors ({(flying ? "flying" : "not flying")}, shape {current.Shape ?? "none"}): " +
+                     $"cursor entity {entity}; sent cursor {sent}");
+        }
+        catch (Exception e)
+        {
+            log.Info($"player {player.Value}: cursors unreadable: {e.GetType().Name}: {e.Message}");
+        }
+    }
+
+    private static string Describe(Ecs.WorldTransform t)
+    {
+        var q = new Quaternion(t.orientation.x, t.orientation.y, t.orientation.z, t.orientation.w);
+        var yaw = float.IsFinite(q.W) && q.LengthSquared() > 1e-6f ? Yaw(Quaternion.Normalize(q)) : 0;
+        return $"({t.position.x / FixedOne:0.00}, {t.position.y / FixedOne:0.00}, {t.position.z / FixedOne:0.00}) turned {yaw:0}°";
     }
 
     public Task Undo(EntityId player)
