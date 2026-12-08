@@ -11,7 +11,8 @@ namespace MaterialReplacer;
 ///   Replace Material (<see cref="ReplaceMode.Shape"/>): every built block inside the blueprint preview, the shape the
 ///   game shows where left-click would build. Any material but the one selected.
 ///   Replace All (<see cref="ReplaceMode.Connected"/>): the aimed block and every block of its material touching it,
-///   within the player's reach setting. It stays inside the aimed block's base (or outside every base) and skips
+///   by a face, or also by an edge or a corner when the player's setting says so (the steps of roofs and stairs touch
+///   only there), within the player's reach setting. It stays inside the aimed block's base (or outside every base) and skips
 ///   protected places, so it never spreads into someone else's base. The world's settings cap the reach and the blocks
 ///   per replace.
 /// What it costs:
@@ -361,35 +362,50 @@ internal sealed class Replacer(BlockCatalog blocks, BuildSelection selection, Fu
         var home = Bases.At(CellCentre(box, seed))?.Id ?? BaseId.None;
         var mask = new bool[before.Length];
         var world = new bool[before.Length];
-        world[box.Index(seed.X, seed.Y, seed.Z)] = own == BlockProvenance.Natural;
+        var seedIsWorld = own == BlockProvenance.Natural;
+        world[box.Index(seed.X, seed.Y, seed.Z)] = seedIsWorld;
         var skips = new Skips();
         var count = 0;
+        var worldCount = seedIsWorld ? 1 : 0;
         var tooMany = false;
+        var neighbours = m.Diagonals ? AllNeighbours : FaceNeighbours;
+        var (lo, hi) = (seed, seed);   // the smallest box around the cells taken
 
-        // Spread through touching blocks of the same material.
+        // Spread through touching blocks of the same material. A cell of that material is checked once (checked), so one
+        // left alone isn't checked again from each of its neighbours.
         var queue = new Queue<(int X, int Y, int Z)>();
+        var check = new bool[before.Length];
+        check[box.Index(seed.X, seed.Y, seed.Z)] = true;
         mask[box.Index(seed.X, seed.Y, seed.Z)] = true;
         queue.Enqueue(seed);
         while (queue.TryDequeue(out var c))
         {
             if (tooMany = ++count > limit.MaxBlocks) break;
-            foreach (var (dx, dy, dz) in Neighbours)
+            for (var k = 0; k < neighbours.Length; k++)
             {
+                var (dx, dy, dz) = neighbours[k];
                 var n = (X: c.X + dx, Y: c.Y + dy, Z: c.Z + dz);
                 if (n.X < 0 || n.Y < 0 || n.Z < 0 || n.X >= box.SizeX || n.Y >= box.SizeY || n.Z >= box.SizeZ) continue;
                 var j = box.Index(n.X, n.Y, n.Z);
                 skips.Looked++;
-                if (mask[j] || before[j].Material != m.From) continue;
+                if (check[j] || before[j].Material != m.From) continue;
+                check[j] = true;
                 skips.Kept++;
                 if (Keep(player, box, n, home, creative, skips) is not { } isWorld) continue;
                 mask[j] = true;
                 world[j] = isWorld;
+                if (isWorld) worldCount++;
+                skips.JoinedBy[k < 6 ? 0 : k < 18 ? 1 : 2]++;
+                lo = (Math.Min(lo.X, n.X), Math.Min(lo.Y, n.Y), Math.Min(lo.Z, n.Z));
+                hi = (Math.Max(hi.X, n.X), Math.Max(hi.Y, n.Y), Math.Max(hi.Z, n.Z));
                 queue.Enqueue(n);
             }
         }
         var picked = clock.ElapsedMilliseconds - loaded;
-        log.Info($"player {player.Value}: {m.Mode} {reach:0.#} m in {(home.IsNone ? "no base" : $"base {home.Value}")}: " +
-                 $"{(tooMany ? $"over {limit.MaxBlocks}" : count.ToString())} blocks ({world.Count(w => w)} the world's own); " +
+        log.Info($"player {player.Value}: {m.Mode} {reach:0.#} m in {(home.IsNone ? "no base" : $"base {home.Value}")}, " +
+                 $"diagonals {(m.Diagonals ? "on" : "off")}: " +
+                 $"{(tooMany ? $"over {limit.MaxBlocks}" : count.ToString())} blocks ({worldCount} the world's own); " +
+                 $"joined by a face {skips.JoinedBy[0]}, an edge {skips.JoinedBy[1]}, a corner {skips.JoinedBy[2]}; " +
                  $"left alone: {skips.NotBuilt} not built by players, " +
                  $"{skips.OtherBase} in another base or none, {skips.Protected} protected; box {box.SizeX}x{box.SizeY}x{box.SizeZ}, " +
                  $"loaded in {loaded} ms, picked in {picked} ms");
@@ -403,13 +419,14 @@ internal sealed class Replacer(BlockCatalog blocks, BuildSelection selection, Fu
         }
         if (skips.OtherBase + skips.Protected > 0)
             tell(player, $"Blocks in another base or a protected place were left alone ({skips.OtherBase + skips.Protected}).", ToastKind.Info);
-        return Shrink(new Picked(box, before, mask, world, m.At));
+        return Shrink(new Picked(box, before, mask, world, m.At), lo, hi);
     }
 
     private sealed class Skips
     {
         public int NotBuilt, OtherBase, Protected;
         public long Looked, Kept;
+        public readonly int[] JoinedBy = new int[3];   // by a face, an edge, a corner
         public readonly Timer Provenance = new(), Base = new(), Zone = new();
     }
 
@@ -445,21 +462,14 @@ internal sealed class Replacer(BlockCatalog blocks, BuildSelection selection, Fu
         return isWorld;
     }
 
-    /// <summary>The same pick in the smallest box around the cells it changes, so a replace writes, journals and undoes
+    /// <summary>The same pick in the smallest box around the cells it changes (<paramref name="lo"/> to <paramref name="hi"/>,
+    /// in the pick's box), so a replace writes, journals and undoes
     /// only that box and not the whole space it looked through.</summary>
-    private static Picked Shrink(Picked p)
+    private static Picked Shrink(Picked p, (int X, int Y, int Z) lo, (int X, int Y, int Z) hi)
     {
         var b = p.Box;
-        int x0 = int.MaxValue, y0 = int.MaxValue, z0 = int.MaxValue, x1 = -1, y1 = -1, z1 = -1;
-        for (var z = 0; z < b.SizeZ; z++)
-        for (var y = 0; y < b.SizeY; y++)
-        for (var x = 0; x < b.SizeX; x++)
-        {
-            if (!p.Mask[b.Index(x, y, z)]) continue;
-            (x0, y0, z0) = (Math.Min(x0, x), Math.Min(y0, y), Math.Min(z0, z));
-            (x1, y1, z1) = (Math.Max(x1, x), Math.Max(y1, y), Math.Max(z1, z));
-        }
-        if (x1 < 0) return p;
+        var (x0, y0, z0) = lo;
+        var (x1, y1, z1) = hi;
         var s = CellBox.FromCorners(new CellPos(b.X + x0, b.Y + y0, b.Z + z0), new CellPos(b.X + x1, b.Y + y1, b.Z + z1));
         var before = new Voxel[s.Count];
         var mask = new bool[s.Count];
@@ -668,7 +678,19 @@ internal sealed class Replacer(BlockCatalog blocks, BuildSelection selection, Fu
 
     // ---- Helpers ----
 
-    private static readonly (int, int, int)[] Neighbours = [(1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1)];
+    private static readonly (int, int, int)[] FaceNeighbours = [(1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1)];
+
+    /// <summary>The 26 cells around a cell: the 6 sharing a face first, then the 12 sharing an edge, then the 8 sharing
+    /// only a corner (the pick's log counts joins by that order).</summary>
+    private static readonly (int, int, int)[] AllNeighbours =
+    [
+        .. FaceNeighbours,
+        (1, 1, 0), (1, -1, 0), (-1, 1, 0), (-1, -1, 0),
+        (1, 0, 1), (1, 0, -1), (-1, 0, 1), (-1, 0, -1),
+        (0, 1, 1), (0, 1, -1), (0, -1, 1), (0, -1, -1),
+        (1, 1, 1), (1, 1, -1), (1, -1, 1), (1, -1, -1),
+        (-1, 1, 1), (-1, 1, -1), (-1, -1, 1), (-1, -1, -1),
+    ];
 
     private bool TooFar(EntityId player, WorldPosition at)
     {

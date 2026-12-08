@@ -42,7 +42,7 @@ public sealed class MaterialReplacerMod : Mod
         _replacer = new Replacer(blocks, _selection, () => limits.Value, Tell, Log);
 
         // Raise the version when a message changes.
-        _channel = Network.Channel(ChannelName, "6")
+        _channel = Network.Channel(ChannelName, "7")
             .Register<ReplaceRequest>((m, ctx) => _ = _replacer.Replace(ctx.Player, m), NetDirection.ToServer)
             .Register<UndoRequest>((m, ctx) => _ = _replacer.Undo(ctx.Player), NetDirection.ToServer)
             .Register<Notice>((m, _) => Hud.Toast(m.Text, (ToastKind)m.Kind), NetDirection.ToClient)
@@ -135,8 +135,10 @@ public sealed class MaterialReplacerMod : Mod
         var aim = Aim(complain: aimed);
         if (aim is null && aimed) return;
         var (at, normal, material) = aim ?? (default, (0f, 1f, 0f), (byte)0);
-        Log.Info($"replace pressed: {mode}, reach {Reach:0.#} m, aiming at material {material} at ({at.X:0.00}, {at.Y:0.00}, {at.Z:0.00})");
-        Send(new ReplaceRequest(at, normal.Item1, normal.Item2, normal.Item3, material, mode, Reach));
+        var diagonals = _settings?.Value.ReplaceDiagonals ?? true;
+        Log.Info($"replace pressed: {mode}, reach {Reach:0.#} m, diagonals {(diagonals ? "on" : "off")}, " +
+                 $"aiming at material {material} at ({at.X:0.00}, {at.Y:0.00}, {at.Z:0.00})");
+        Send(new ReplaceRequest(at, normal.Item1, normal.Item2, normal.Item3, material, mode, Reach, diagonals));
     }
 
     /// <summary>Moves to the next mode that's switched on; the hint's label shows which. Saving a config is for the tick thread.</summary>
@@ -289,6 +291,9 @@ public sealed class Settings
 
     [Comment("How far Replace All spreads from the block you aim at, in metres. The world may allow less."), Range(1, 48, 1)]
     public float ReplaceAllReach { get; set; } = 12;
+
+    [Comment("Replace All also takes blocks that touch only at an edge or a corner, such as the steps of a roof or stairs.")]
+    public bool ReplaceDiagonals { get; set; } = true;
 }
 
 /// <summary>The world's limits (kiln/config/material-replacer-server.json), set by whoever runs the world.</summary>
