@@ -378,18 +378,24 @@ internal sealed class Replacer(BlockCatalog blocks, BuildSelection selection, Fu
                 var n = (X: c.X + dx, Y: c.Y + dy, Z: c.Z + dz);
                 if (n.X < 0 || n.Y < 0 || n.Z < 0 || n.X >= box.SizeX || n.Y >= box.SizeY || n.Z >= box.SizeZ) continue;
                 var j = box.Index(n.X, n.Y, n.Z);
+                skips.Looked++;
                 if (mask[j] || before[j].Material != m.From) continue;
+                skips.Kept++;
                 if (Keep(player, box, n, home, creative, skips) is not { } isWorld) continue;
                 mask[j] = true;
                 world[j] = isWorld;
                 queue.Enqueue(n);
             }
         }
+        var picked = clock.ElapsedMilliseconds - loaded;
         log.Info($"player {player.Value}: {m.Mode} {reach:0.#} m in {(home.IsNone ? "no base" : $"base {home.Value}")}: " +
                  $"{(tooMany ? $"over {limit.MaxBlocks}" : count.ToString())} blocks ({world.Count(w => w)} the world's own); " +
                  $"left alone: {skips.NotBuilt} not built by players, " +
                  $"{skips.OtherBase} in another base or none, {skips.Protected} protected; box {box.SizeX}x{box.SizeY}x{box.SizeZ}, " +
-                 $"loaded in {loaded} ms, picked in {clock.ElapsedMilliseconds - loaded} ms");
+                 $"loaded in {loaded} ms, picked in {picked} ms");
+        log.Info($"player {player.Value}: pick timing: {skips.Looked} neighbours looked at, {skips.Kept} checked; " +
+                 $"provenance {skips.Provenance}, base {skips.Base}, zone {skips.Zone}; " +
+                 $"the rest {picked - skips.Provenance.Ms - skips.Base.Ms - skips.Zone.Ms:0.0} ms");
         if (tooMany)
         {
             tell(player, $"That's more than {limit.MaxBlocks} blocks, too many for one replace. Switch to Replace Material for one piece at a time.", ToastKind.Warning);
@@ -403,6 +409,18 @@ internal sealed class Replacer(BlockCatalog blocks, BuildSelection selection, Fu
     private sealed class Skips
     {
         public int NotBuilt, OtherBase, Protected;
+        public long Looked, Kept;
+        public readonly Timer Provenance = new(), Base = new(), Zone = new();
+    }
+
+    /// <summary>How often a call ran and how long it took in all, for the timing lines in the log.</summary>
+    private sealed class Timer
+    {
+        private long _calls, _ticks;
+        public long Start() => Stopwatch.GetTimestamp();
+        public void Stop(long started) { _calls++; _ticks += Stopwatch.GetTimestamp() - started; }
+        public double Ms => _ticks * 1000.0 / Stopwatch.Frequency;
+        public override string ToString() => $"{_calls} in {Ms:0.0} ms";
     }
 
     /// <summary>Whether Replace All may take this cell: a block players built (or, where the world's settings allow, one
@@ -410,12 +428,20 @@ internal sealed class Replacer(BlockCatalog blocks, BuildSelection selection, Fu
     /// none), where no protection zone forbids building. Null when it may not; else whether it's the world's own.</summary>
     private bool? Keep(EntityId player, CellBox box, (int X, int Y, int Z) c, BaseId home, bool creative, Skips skips)
     {
+        var t = skips.Provenance.Start();
         var own = creative ? BlockProvenance.PlayerPlaced : ProvenanceOf(box, c);
+        if (!creative) skips.Provenance.Stop(t);
         var isWorld = own == BlockProvenance.Natural && limits().ReplaceWorldBlocks && !home.IsNone;
         if (own != BlockProvenance.PlayerPlaced && !isWorld) { skips.NotBuilt++; return null; }
         var at = CellCentre(box, c);
-        if (!(Bases.At(at)?.Id ?? BaseId.None).Equals(home)) { skips.OtherBase++; return null; }
-        if (Gameplay.IsDenied(player, at, GameplayActions.Build | GameplayActions.Break, out _)) { skips.Protected++; return null; }
+        t = skips.Base.Start();
+        var here = Bases.At(at)?.Id ?? BaseId.None;
+        skips.Base.Stop(t);
+        if (!here.Equals(home)) { skips.OtherBase++; return null; }
+        t = skips.Zone.Start();
+        var denied = Gameplay.IsDenied(player, at, GameplayActions.Build | GameplayActions.Break, out _);
+        skips.Zone.Stop(t);
+        if (denied) { skips.Protected++; return null; }
         return isWorld;
     }
 
@@ -455,6 +481,8 @@ internal sealed class Replacer(BlockCatalog blocks, BuildSelection selection, Fu
     private async Task Commit(EntityId player, Picked p, byte to, ItemInfo? toItem, bool creative)
     {
         var (box, before, mask, world, at) = (p.Box, p.Before, p.Mask, p.World, p.Where);
+        var clock = Stopwatch.StartNew();
+        long paid = 0, written = 0, readBackAt = 0;
         var after = (Voxel[])before.Clone();
         var olds = new Dictionary<byte, int>();
         var count = 0;
@@ -503,7 +531,9 @@ internal sealed class Replacer(BlockCatalog blocks, BuildSelection selection, Fu
                 }
             }
 
+            paid = clock.ElapsedMilliseconds;
             var result = Build.WriteIfUnchanged(box, after, expected: before, options, mask);
+            written = clock.ElapsedMilliseconds;
             if (!result.Changed)
             {
                 await ledger.Rollback();
@@ -515,6 +545,7 @@ internal sealed class Replacer(BlockCatalog blocks, BuildSelection selection, Fu
             var readBack = Build.TryRead(box, out var now);
             for (var i = 0; i < mask.Length; i++)
                 if (mask[i] && (!readBack || now[i].Material == to)) changed.Add((i, before[i].Material, world[i]));
+            readBackAt = clock.ElapsedMilliseconds;
         }
         catch
         {
@@ -540,6 +571,10 @@ internal sealed class Replacer(BlockCatalog blocks, BuildSelection selection, Fu
             Remember(player, new Done(journal.Id, box, [.. changed], to, !creative, at));
         else
             log.Warn($"player {player.Value}: the replace wasn't journaled, so it can't be undone");
+
+        log.Info($"player {player.Value}: commit timing: {count} blocks in box {box.SizeX}x{box.SizeY}x{box.SizeZ}; " +
+                 $"paid in {paid} ms, written in {written - paid} ms, read back in {readBackAt - written} ms, " +
+                 $"settled and journaled in {clock.ElapsedMilliseconds - readBackAt} ms");
 
         var from = changed.Select(c => c.Old).Distinct().ToArray();
         var what = from.Length == 1 ? NameOf(from[0]) : "blocks";
