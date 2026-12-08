@@ -137,8 +137,9 @@ public sealed class MaterialReplacerMod : Mod
         var (at, normal, material) = aim ?? (default, (0f, 1f, 0f), (byte)0);
         var diagonals = _settings?.Value.ReplaceDiagonals ?? true;
         var upToLimit = _settings?.Value.ReplaceUpToLimit ?? true;
-        Log.Info($"replace pressed: {mode}, reach {Reach:0.#} m, diagonals {(diagonals ? "on" : "off")}, " +
-                 $"up to the limit {(upToLimit ? "on" : "off")}, aiming at material {material} at ({at.X:0.00}, {at.Y:0.00}, {at.Z:0.00})");
+        Log.Info(mode == ReplaceMode.Connected
+            ? $"replace pressed: Replace All, reach {Reach:0.#} m, diagonals {(diagonals ? "on" : "off")}, up to the limit {(upToLimit ? "on" : "off")}"
+            : "replace pressed: Replace Material");
         Send(new ReplaceRequest(at, normal.Item1, normal.Item2, normal.Item3, material, mode, Reach, diagonals, upToLimit));
     }
 

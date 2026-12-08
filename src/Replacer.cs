@@ -60,46 +60,10 @@ internal sealed class Replacer(BlockCatalog blocks, BuildSelection selection, Fu
 
     public Task Replace(EntityId player, ReplaceRequest m)
     {
-        log.Info($"player {player.Value}: {m.Mode}, aiming at {(IsBlock(m.From) ? NameOf(m.From) : "no block")} " +
-                 $"at ({m.At.X:0.00}, {m.At.Y:0.00}, {m.At.Z:0.00}), surface facing ({m.NormalX:0.00}, {m.NormalY:0.00}, {m.NormalZ:0.00})");
-        TraceCursors(player);
+        if (m.Mode != ReplaceMode.Connected)
+            log.Info($"player {player.Value}: {m.Mode}, aiming at {(IsBlock(m.From) ? NameOf(m.From) : "no block")} " +
+                     $"at ({m.At.X:0.00}, {m.At.Y:0.00}, {m.At.Z:0.00}), surface facing ({m.NormalX:0.00}, {m.NormalY:0.00}, {m.NormalZ:0.00})");
         return Once(player, () => ReplaceCore(player, m));
-    }
-
-    /// <summary>
-    /// For the fly-mode test: the three places a replace could aim from, side by side. The cursor entity (the blueprint
-    /// preview Replace Material uses), the cursor the player's game sent this step (<c>PlayerInput.fromClient.cursorInput</c>,
-    /// what the game builds at), and, in the line before, the crosshair point Replace All uses.
-    /// </summary>
-    private void TraceCursors(EntityId player)
-    {
-        try
-        {
-            var who = Players.Find(player);
-            var flying = who is not null && (who.Is(PlayerStateId.LocomotionBuildingFlying) || who.Is(PlayerStateId.InputBuildingModeFly));
-            var current = selection.Read(player);
-            var entity = current.Cursor != 0 && World.TryRead<Ecs.CurrentTransform>(new EntityId(current.Cursor), "CurrentTransform", out var t)
-                ? Describe(t.transform)
-                : "none";
-            var sent = World.TryRead<Ecs.PlayerInput>(player, "PlayerInput", out var input)
-                ? $"primary {Describe(input.fromClient.cursorInput.primaryTransform)} flags {input.fromClient.cursorInput.primaryFlags}, " +
-                  $"secondary {Describe(input.fromClient.cursorInput.secondaryTransform)}, " +
-                  $"hovered material {input.fromClient.cursorInput.hoveredVoxelMaterialId}"
-                : "unreadable";
-            log.Info($"player {player.Value}: cursors ({(flying ? "flying" : "not flying")}, shape {current.Shape ?? "none"}): " +
-                     $"cursor entity {entity}; sent cursor {sent}");
-        }
-        catch (Exception e)
-        {
-            log.Info($"player {player.Value}: cursors unreadable: {e.GetType().Name}: {e.Message}");
-        }
-    }
-
-    private static string Describe(Ecs.WorldTransform t)
-    {
-        var q = new Quaternion(t.orientation.x, t.orientation.y, t.orientation.z, t.orientation.w);
-        var yaw = float.IsFinite(q.W) && q.LengthSquared() > 1e-6f ? Yaw(Quaternion.Normalize(q)) : 0;
-        return $"({t.position.x / FixedOne:0.00}, {t.position.y / FixedOne:0.00}, {t.position.z / FixedOne:0.00}) turned {yaw:0}°";
     }
 
     public Task Undo(EntityId player)
@@ -199,6 +163,7 @@ internal sealed class Replacer(BlockCatalog blocks, BuildSelection selection, Fu
         if (picked is not { } p) return;
         if (Refusal(player, p.Where) is { } no)
         {
+            LogFound(player, p);
             tell(player, no, ToastKind.Warning);
             return;
         }
@@ -230,8 +195,16 @@ internal sealed class Replacer(BlockCatalog blocks, BuildSelection selection, Fu
 
     /// <summary>The cells a replace takes (<see cref="Mask"/>), and which of them are the world's own (<see cref="World"/>:
     /// paid for, but nothing given back).
-    /// <see cref="More"/>: Replace All stopped at the world's limit, and there are more blocks to replace.</summary>
-    private readonly record struct Picked(CellBox Box, Voxel[] Before, bool[] Mask, bool[] World, WorldPosition Where, bool More = false);
+    /// <see cref="More"/>: Replace All stopped at the world's limit, and there are more blocks to replace.
+    /// <see cref="Found"/>: Replace All's line for the log, what it found and how long it looked.</summary>
+    private readonly record struct Picked(CellBox Box, Voxel[] Before, bool[] Mask, bool[] World, WorldPosition Where, bool More = false,
+        string? Found = null);
+
+    /// <summary>Replace All's line for the log, when a replace stops before it's written.</summary>
+    private void LogFound(EntityId player, Picked p)
+    {
+        if (p.Found is { } found) log.Info($"player {player.Value}: {found}");
+    }
 
     /// <summary>Whether a block the world placed may be taken here: the world's settings allow it and it's in a base.</summary>
     private bool WorldBlockAllowed(WorldPosition at) => limits().ReplaceWorldBlocks && Bases.At(at) is not null;
@@ -315,12 +288,8 @@ internal sealed class Replacer(BlockCatalog blocks, BuildSelection selection, Fu
         var limit = limits();
         var reach = float.IsFinite(m.Reach) && m.Reach > 0 ? m.Reach : DefaultReach;
         var allowed = Math.Min(limit.MaxReach, MaxSpread);
-        if (reach > allowed)
-        {
-            log.Info($"player {player.Value}: asked for {reach:0.#} m, the world allows {allowed:0.#} m");
-            reach = allowed;
-        }
-        var clock = Stopwatch.StartNew();
+        var asked = reach > allowed ? $" (asked for {reach:0.#})" : "";
+        reach = Math.Min(reach, allowed);
 
         var normal = new Vector3(m.NormalX, m.NormalY, m.NormalZ);
         normal = float.IsFinite(normal.LengthSquared()) && normal.LengthSquared() > 0.01f ? Vector3.Normalize(normal) : Vector3.UnitY;
@@ -333,7 +302,6 @@ internal sealed class Replacer(BlockCatalog blocks, BuildSelection selection, Fu
             tell(player, "That part of the world isn't loaded yet. Try again.", ToastKind.Warning);
             return null;
         }
-        var loaded = clock.ElapsedMilliseconds;
 
         // The aimed block: the nearest block of its material to the point just inside the surface.
         var seed = (X: -1, Y: -1, Z: -1);
@@ -365,6 +333,8 @@ internal sealed class Replacer(BlockCatalog blocks, BuildSelection selection, Fu
         }
 
         var home = Bases.At(CellCentre(box, seed))?.Id ?? BaseId.None;
+        log.Info($"player {player.Value}: Replace All on {NameOf(m.From)} at ({m.At.X:0.00}, {m.At.Y:0.00}, {m.At.Z:0.00}), " +
+                 $"reach {reach:0.#} m{asked}, {(home.IsNone ? "in no base" : $"in base {home.Value.ToString()[..8]}")}");
         var mask = new bool[before.Length];
         var world = new bool[before.Length];
         var seedIsWorld = own == BlockProvenance.Natural;
@@ -385,13 +355,12 @@ internal sealed class Replacer(BlockCatalog blocks, BuildSelection selection, Fu
         mask[box.Index(seed.X, seed.Y, seed.Z)] = true;
         queue.Enqueue(seed);
         var slice = Stopwatch.StartNew();
-        double longestSlice = 0, working = 0;
+        double working = 0;   // ms, the looking alone, without the waits between ticks
         var ticks = 1;
         while (!tooMany && queue.TryDequeue(out var c))
         {
             if (slice.Elapsed.TotalMilliseconds >= SliceMs)
             {
-                longestSlice = Math.Max(longestSlice, slice.Elapsed.TotalMilliseconds);
                 working += slice.Elapsed.TotalMilliseconds;
                 await scheduler.NextTick();
                 ticks++;
@@ -403,10 +372,8 @@ internal sealed class Replacer(BlockCatalog blocks, BuildSelection selection, Fu
                 var n = (X: c.X + dx, Y: c.Y + dy, Z: c.Z + dz);
                 if (n.X < 0 || n.Y < 0 || n.Z < 0 || n.X >= box.SizeX || n.Y >= box.SizeY || n.Z >= box.SizeZ) continue;
                 var j = box.Index(n.X, n.Y, n.Z);
-                skips.Looked++;
                 if (check[j] || before[j].Material != m.From) continue;
                 check[j] = true;
-                skips.Kept++;
                 if (Keep(player, box, n, home, creative, skips) is not { } isWorld) continue;
                 if (count >= limit.MaxBlocks)
                 {
@@ -417,28 +384,20 @@ internal sealed class Replacer(BlockCatalog blocks, BuildSelection selection, Fu
                 mask[j] = true;
                 world[j] = isWorld;
                 if (isWorld) worldCount++;
-                skips.JoinedBy[k < 6 ? 0 : k < 18 ? 1 : 2]++;
                 lo = (Math.Min(lo.X, n.X), Math.Min(lo.Y, n.Y), Math.Min(lo.Z, n.Z));
                 hi = (Math.Max(hi.X, n.X), Math.Max(hi.Y, n.Y), Math.Max(hi.Z, n.Z));
                 queue.Enqueue(n);
             }
         }
-        longestSlice = Math.Max(longestSlice, slice.Elapsed.TotalMilliseconds);
         working += slice.Elapsed.TotalMilliseconds;
-        var picked = clock.ElapsedMilliseconds - loaded;
-        log.Info($"player {player.Value}: {m.Mode} {reach:0.#} m in {(home.IsNone ? "no base" : $"base {home.Value}")}, " +
-                 $"diagonals {(m.Diagonals ? "on" : "off")}: " +
-                 $"{count} blocks{(tooMany ? $" (the limit, {limit.MaxBlocks}; there are more)" : "")} ({worldCount} the world's own); " +
-                 $"joined by a face {skips.JoinedBy[0]}, an edge {skips.JoinedBy[1]}, a corner {skips.JoinedBy[2]}; " +
-                 $"left alone: {skips.NotBuilt} not built by players, " +
-                 $"{skips.OtherBase} in another base or none, {skips.Protected} protected; box {box.SizeX}x{box.SizeY}x{box.SizeZ}, " +
-                 $"loaded in {loaded} ms, picked in {picked} ms");
-        log.Info($"player {player.Value}: pick timing: {skips.Looked} neighbours looked at, {skips.Kept} checked; " +
-                 $"provenance {skips.Provenance}, base {skips.Base}, zone {skips.Zone}; " +
-                 $"the rest {working - skips.Provenance.Ms - skips.Base.Ms - skips.Zone.Ms:0.0} ms; " +
-                 $"{working:0.0} ms of work over {ticks} ticks, the longest look {longestSlice:0.0} ms");
+        var leftAlone = string.Join(", ", new[] { (skips.NotBuilt, "not built by players"), (skips.OtherBase, "in another base or none"),
+            (skips.Protected, "protected") }.Where(w => w.Item1 > 0).Select(w => $"{w.Item1} {w.Item2}"));
+        var found = $"{count} blocks{(tooMany ? ", the limit (there are more)" : "")} ({worldCount} the world's own)" +
+                    (leftAlone.Length > 0 ? $", {skips.NotBuilt + skips.OtherBase + skips.Protected} left alone ({leftAlone})" : "") +
+                    $", found in {working:0} ms over {ticks} ticks";
         if (tooMany && !m.UpToLimit)
         {
+            log.Info($"player {player.Value}: {found}");
             tell(player, $"That's more than {limit.MaxBlocks} blocks, too many for one replace. " +
                          "Turn on Replace Up To Limit to replace them in parts, or switch to Replace Material.", ToastKind.Warning);
             return null;
@@ -446,25 +405,12 @@ internal sealed class Replacer(BlockCatalog blocks, BuildSelection selection, Fu
         if (ticks > 1 && Players.Find(player) is null) return null;   // left while it looked
         if (skips.OtherBase + skips.Protected > 0)
             tell(player, $"Blocks in another base or a protected place were left alone ({skips.OtherBase + skips.Protected}).", ToastKind.Info);
-        return Fresh(player, Shrink(new Picked(box, before, mask, world, m.At, tooMany), lo, hi), m.From);
+        return Fresh(player, Shrink(new Picked(box, before, mask, world, m.At, tooMany, found), lo, hi), m.From);
     }
 
     private sealed class Skips
     {
         public int NotBuilt, OtherBase, Protected;
-        public long Looked, Kept;
-        public readonly int[] JoinedBy = new int[3];   // by a face, an edge, a corner
-        public readonly Timer Provenance = new(), Base = new(), Zone = new();
-    }
-
-    /// <summary>How often a call ran and how long it took in all, for the timing lines in the log.</summary>
-    private sealed class Timer
-    {
-        private long _calls, _ticks;
-        public long Start() => Stopwatch.GetTimestamp();
-        public void Stop(long started) { _calls++; _ticks += Stopwatch.GetTimestamp() - started; }
-        public double Ms => _ticks * 1000.0 / Stopwatch.Frequency;
-        public override string ToString() => $"{_calls} in {Ms:0.0} ms";
     }
 
     /// <summary>Whether Replace All may take this cell: a block players built (or, where the world's settings allow, one
@@ -472,20 +418,12 @@ internal sealed class Replacer(BlockCatalog blocks, BuildSelection selection, Fu
     /// none), where no protection zone forbids building. Null when it may not; else whether it's the world's own.</summary>
     private bool? Keep(EntityId player, CellBox box, (int X, int Y, int Z) c, BaseId home, bool creative, Skips skips)
     {
-        var t = skips.Provenance.Start();
         var own = creative ? BlockProvenance.PlayerPlaced : ProvenanceOf(box, c);
-        if (!creative) skips.Provenance.Stop(t);
         var isWorld = own == BlockProvenance.Natural && limits().ReplaceWorldBlocks && !home.IsNone;
         if (own != BlockProvenance.PlayerPlaced && !isWorld) { skips.NotBuilt++; return null; }
         var at = CellCentre(box, c);
-        t = skips.Base.Start();
-        var here = Bases.At(at)?.Id ?? BaseId.None;
-        skips.Base.Stop(t);
-        if (!here.Equals(home)) { skips.OtherBase++; return null; }
-        t = skips.Zone.Start();
-        var denied = Gameplay.IsDenied(player, at, GameplayActions.Build | GameplayActions.Break, out _);
-        skips.Zone.Stop(t);
-        if (denied) { skips.Protected++; return null; }
+        if (!(Bases.At(at)?.Id ?? BaseId.None).Equals(home)) { skips.OtherBase++; return null; }
+        if (Gameplay.IsDenied(player, at, GameplayActions.Build | GameplayActions.Break, out _)) { skips.Protected++; return null; }
         return isWorld;
     }
 
@@ -542,7 +480,7 @@ internal sealed class Replacer(BlockCatalog blocks, BuildSelection selection, Fu
     {
         var (box, before, mask, world, at) = (p.Box, p.Before, p.Mask, p.World, p.Where);
         var clock = Stopwatch.StartNew();
-        long paid = 0, written = 0, readBackAt = 0;
+        long paid = 0, written = 0;
         var after = (Voxel[])before.Clone();
         var olds = new Dictionary<byte, int>();
         var count = 0;
@@ -569,6 +507,7 @@ internal sealed class Replacer(BlockCatalog blocks, BuildSelection selection, Fu
                     if (blocks.ItemFor(material) is not { } oldItem)
                     {
                         await ledger.Rollback();
+                        LogFound(player, p);
                         tell(player, $"{NameOf(material)} can't be built with, so it can't be replaced outside creative mode.", ToastKind.Warning);
                         return;
                     }
@@ -576,6 +515,7 @@ internal sealed class Replacer(BlockCatalog blocks, BuildSelection selection, Fu
                     if (left > 0)
                     {
                         await ledger.Rollback();
+                        LogFound(player, p);
                         tell(player, $"Make room for {n} {NameOf(material)} first, in your bag or the base's chests.", ToastKind.Warning);
                         return;
                     }
@@ -584,6 +524,7 @@ internal sealed class Replacer(BlockCatalog blocks, BuildSelection selection, Fu
                 if (short_ != 0)
                 {
                     await ledger.Rollback();
+                    LogFound(player, p);
                     tell(player, short_ < 0
                         ? "Couldn't take the blocks to pay with. Try again."
                         : $"You need {count} {NameOf(to)} for that, and you're {short_} short.", ToastKind.Warning);
@@ -597,6 +538,7 @@ internal sealed class Replacer(BlockCatalog blocks, BuildSelection selection, Fu
             if (!result.Changed)
             {
                 await ledger.Rollback();
+                LogFound(player, p);
                 tell(player, result.Refused ? $"Couldn't replace here: {result.Reason}" : "Something changed there. Try again.", ToastKind.Warning);
                 return;
             }
@@ -605,7 +547,6 @@ internal sealed class Replacer(BlockCatalog blocks, BuildSelection selection, Fu
             var readBack = Build.TryRead(box, out var now);
             for (var i = 0; i < mask.Length; i++)
                 if (mask[i] && (!readBack || now[i].Material == to)) changed.Add((i, before[i].Material, world[i]));
-            readBackAt = clock.ElapsedMilliseconds;
         }
         catch
         {
@@ -632,9 +573,7 @@ internal sealed class Replacer(BlockCatalog blocks, BuildSelection selection, Fu
         else
             log.Warn($"player {player.Value}: the replace wasn't journaled, so it can't be undone");
 
-        log.Info($"player {player.Value}: commit timing: {count} blocks in box {box.SizeX}x{box.SizeY}x{box.SizeZ}; " +
-                 $"paid in {paid} ms, written in {written - paid} ms, read back in {readBackAt - written} ms, " +
-                 $"settled and journaled in {clock.ElapsedMilliseconds - readBackAt} ms");
+        log.Info($"player {player.Value}: {p.Found ?? $"{count} blocks"}, paid in {paid} ms, written in {written - paid} ms");
 
         var from = changed.Select(c => c.Old).Distinct().ToArray();
         var what = from.Length == 1 ? NameOf(from[0]) : "blocks";
