@@ -7,7 +7,7 @@
     <KilnModId>material-replacer</KilnModId>
     <RootNamespace>MaterialReplacer</RootNamespace>
     <AssemblyName>MaterialReplacer</AssemblyName>
-    <Version>0.2.3</Version>
+    <Version>0.2.4</Version>
     <TargetFramework>net10.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
