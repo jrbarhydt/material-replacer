@@ -27,12 +27,15 @@ namespace MaterialReplacer;
 /// halfway puts every item back.
 /// </summary>
 internal sealed class Replacer(BlockCatalog blocks, BuildSelection selection, Func<ServerSettings> limits,
-    Action<EntityId, string, ToastKind> tell, Logger log)
+    Action<EntityId, string, ToastKind> tell, Scheduler scheduler, Logger log)
 {
     public const string Label = "material replace";
     private const float DefaultReach = 12f;      // metres, when a request's reach makes no sense
     private const float AimSearch = 0.5f;        // how far from the aimed point the aimed block may be
     private const double MaxReach = 40;          // metres from the player; the game's crosshair reaches 31 at most
+    private const float MaxSpread = 40f;         // metres: Replace All's box is then 161 cells a side, inside Kiln's
+                                                 // 4,194,304 cells a box (48 m made 193 a side, and Kiln refused it)
+    private const double SliceMs = 4;            // Replace All looks this long a tick, then waits for the next one
     private const int UndoDepth = 20;
     private const double FixedOne = 4294967296.0;   // the game's positions are 32.32 fixed-point metres
 
@@ -226,8 +229,9 @@ internal sealed class Replacer(BlockCatalog blocks, BuildSelection selection, Fu
     }
 
     /// <summary>The cells a replace takes (<see cref="Mask"/>), and which of them are the world's own (<see cref="World"/>:
-    /// paid for, but nothing given back).</summary>
-    private readonly record struct Picked(CellBox Box, Voxel[] Before, bool[] Mask, bool[] World, WorldPosition Where);
+    /// paid for, but nothing given back).
+    /// <see cref="More"/>: Replace All stopped at the world's limit, and there are more blocks to replace.</summary>
+    private readonly record struct Picked(CellBox Box, Voxel[] Before, bool[] Mask, bool[] World, WorldPosition Where, bool More = false);
 
     /// <summary>Whether a block the world placed may be taken here: the world's settings allow it and it's in a base.</summary>
     private bool WorldBlockAllowed(WorldPosition at) => limits().ReplaceWorldBlocks && Bases.At(at) is not null;
@@ -310,10 +314,11 @@ internal sealed class Replacer(BlockCatalog blocks, BuildSelection selection, Fu
         // How far to look: the player's setting, held to the world's limit.
         var limit = limits();
         var reach = float.IsFinite(m.Reach) && m.Reach > 0 ? m.Reach : DefaultReach;
-        if (reach > limit.MaxReach)
+        var allowed = Math.Min(limit.MaxReach, MaxSpread);
+        if (reach > allowed)
         {
-            log.Info($"player {player.Value}: asked for {reach:0.#} m, the world allows {limit.MaxReach:0.#} m");
-            reach = limit.MaxReach;
+            log.Info($"player {player.Value}: asked for {reach:0.#} m, the world allows {allowed:0.#} m");
+            reach = allowed;
         }
         var clock = Stopwatch.StartNew();
 
@@ -365,22 +370,33 @@ internal sealed class Replacer(BlockCatalog blocks, BuildSelection selection, Fu
         var seedIsWorld = own == BlockProvenance.Natural;
         world[box.Index(seed.X, seed.Y, seed.Z)] = seedIsWorld;
         var skips = new Skips();
-        var count = 0;
+        var count = 1;
         var worldCount = seedIsWorld ? 1 : 0;
         var tooMany = false;
         var neighbours = m.Diagonals ? AllNeighbours : FaceNeighbours;
         var (lo, hi) = (seed, seed);   // the smallest box around the cells taken
 
-        // Spread through touching blocks of the same material. A cell of that material is checked once (checked), so one
-        // left alone isn't checked again from each of its neighbours.
+        // Spread through touching blocks of the same material, nearest first, up to the world's limit. A cell of that
+        // material is checked once (check), so one left alone isn't checked again from each of its neighbours. The spread
+        // looks for SliceMs a tick and then waits for the next, so a large one doesn't stall the world.
         var queue = new Queue<(int X, int Y, int Z)>();
         var check = new bool[before.Length];
         check[box.Index(seed.X, seed.Y, seed.Z)] = true;
         mask[box.Index(seed.X, seed.Y, seed.Z)] = true;
         queue.Enqueue(seed);
-        while (queue.TryDequeue(out var c))
+        var slice = Stopwatch.StartNew();
+        double longestSlice = 0, working = 0;
+        var ticks = 1;
+        while (!tooMany && queue.TryDequeue(out var c))
         {
-            if (tooMany = ++count > limit.MaxBlocks) break;
+            if (slice.Elapsed.TotalMilliseconds >= SliceMs)
+            {
+                longestSlice = Math.Max(longestSlice, slice.Elapsed.TotalMilliseconds);
+                working += slice.Elapsed.TotalMilliseconds;
+                await scheduler.NextTick();
+                ticks++;
+                slice.Restart();
+            }
             for (var k = 0; k < neighbours.Length; k++)
             {
                 var (dx, dy, dz) = neighbours[k];
@@ -392,6 +408,12 @@ internal sealed class Replacer(BlockCatalog blocks, BuildSelection selection, Fu
                 check[j] = true;
                 skips.Kept++;
                 if (Keep(player, box, n, home, creative, skips) is not { } isWorld) continue;
+                if (count >= limit.MaxBlocks)
+                {
+                    tooMany = true;   // one more than the limit: there are more
+                    break;
+                }
+                count++;
                 mask[j] = true;
                 world[j] = isWorld;
                 if (isWorld) worldCount++;
@@ -401,25 +423,30 @@ internal sealed class Replacer(BlockCatalog blocks, BuildSelection selection, Fu
                 queue.Enqueue(n);
             }
         }
+        longestSlice = Math.Max(longestSlice, slice.Elapsed.TotalMilliseconds);
+        working += slice.Elapsed.TotalMilliseconds;
         var picked = clock.ElapsedMilliseconds - loaded;
         log.Info($"player {player.Value}: {m.Mode} {reach:0.#} m in {(home.IsNone ? "no base" : $"base {home.Value}")}, " +
                  $"diagonals {(m.Diagonals ? "on" : "off")}: " +
-                 $"{(tooMany ? $"over {limit.MaxBlocks}" : count.ToString())} blocks ({worldCount} the world's own); " +
+                 $"{count} blocks{(tooMany ? $" (the limit, {limit.MaxBlocks}; there are more)" : "")} ({worldCount} the world's own); " +
                  $"joined by a face {skips.JoinedBy[0]}, an edge {skips.JoinedBy[1]}, a corner {skips.JoinedBy[2]}; " +
                  $"left alone: {skips.NotBuilt} not built by players, " +
                  $"{skips.OtherBase} in another base or none, {skips.Protected} protected; box {box.SizeX}x{box.SizeY}x{box.SizeZ}, " +
                  $"loaded in {loaded} ms, picked in {picked} ms");
         log.Info($"player {player.Value}: pick timing: {skips.Looked} neighbours looked at, {skips.Kept} checked; " +
                  $"provenance {skips.Provenance}, base {skips.Base}, zone {skips.Zone}; " +
-                 $"the rest {picked - skips.Provenance.Ms - skips.Base.Ms - skips.Zone.Ms:0.0} ms");
-        if (tooMany)
+                 $"the rest {working - skips.Provenance.Ms - skips.Base.Ms - skips.Zone.Ms:0.0} ms; " +
+                 $"{working:0.0} ms of work over {ticks} ticks, the longest look {longestSlice:0.0} ms");
+        if (tooMany && !m.UpToLimit)
         {
-            tell(player, $"That's more than {limit.MaxBlocks} blocks, too many for one replace. Switch to Replace Material for one piece at a time.", ToastKind.Warning);
+            tell(player, $"That's more than {limit.MaxBlocks} blocks, too many for one replace. " +
+                         "Turn on Replace Up To Limit to replace them in parts, or switch to Replace Material.", ToastKind.Warning);
             return null;
         }
+        if (ticks > 1 && Players.Find(player) is null) return null;   // left while it looked
         if (skips.OtherBase + skips.Protected > 0)
             tell(player, $"Blocks in another base or a protected place were left alone ({skips.OtherBase + skips.Protected}).", ToastKind.Info);
-        return Shrink(new Picked(box, before, mask, world, m.At), lo, hi);
+        return Fresh(player, Shrink(new Picked(box, before, mask, world, m.At, tooMany), lo, hi), m.From);
     }
 
     private sealed class Skips
@@ -460,6 +487,29 @@ internal sealed class Replacer(BlockCatalog blocks, BuildSelection selection, Fu
         skips.Zone.Stop(t);
         if (denied) { skips.Protected++; return null; }
         return isWorld;
+    }
+
+    /// <summary>The pick against the world as it is now, since Replace All may look over several ticks: the box read again,
+    /// and a cell left out where it no longer holds the aimed material (someone built there meanwhile). Null when none is
+    /// left.</summary>
+    private Picked? Fresh(EntityId player, Picked p, byte from)
+    {
+        if (!Build.TryRead(p.Box, out var now))
+        {
+            tell(player, "That part of the world isn't loaded any more. Try again.", ToastKind.Warning);
+            return null;
+        }
+        var mask = (bool[])p.Mask.Clone();
+        var gone = 0;
+        for (var i = 0; i < mask.Length; i++)
+            if (mask[i] && now[i].Material != from) { mask[i] = false; gone++; }
+        if (gone > 0) log.Info($"player {player.Value}: {gone} blocks changed while Replace All looked, left out");
+        if (gone > 0 && Array.IndexOf(mask, true) < 0)
+        {
+            tell(player, "Something changed there. Try again.", ToastKind.Warning);
+            return null;
+        }
+        return p with { Before = now, Mask = mask };
     }
 
     /// <summary>The same pick in the smallest box around the cells it changes (<paramref name="lo"/> to <paramref name="hi"/>,
@@ -589,7 +639,9 @@ internal sealed class Replacer(BlockCatalog blocks, BuildSelection selection, Fu
         var from = changed.Select(c => c.Old).Distinct().ToArray();
         var what = from.Length == 1 ? NameOf(from[0]) : "blocks";
         var cost = creative || changed.Count == 1 ? "" : $" ({changed.Count} blocks)";
-        tell(player, $"Replaced {what} with {NameOf(to)}{cost}.", ToastKind.Success);
+        tell(player, p.More
+            ? $"Replaced {what} with {NameOf(to)} ({changed.Count} blocks, the most the world allows at once). Replace All again for the rest."
+            : $"Replaced {what} with {NameOf(to)}{cost}.", ToastKind.Success);
     }
 
     private static long Newest(string owner) => Build.History(owner).FirstOrDefault(e => e.Label == Label)?.Id ?? 0;

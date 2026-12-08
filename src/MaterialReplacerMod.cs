@@ -39,10 +39,10 @@ public sealed class MaterialReplacerMod : Mod
         var blocks = new BlockCatalog(Log);
         var limits = Config.Register<ServerSettings>(ConfigKind.Server);
         _selection = new BuildSelection(blocks, Log);
-        _replacer = new Replacer(blocks, _selection, () => limits.Value, Tell, Log);
+        _replacer = new Replacer(blocks, _selection, () => limits.Value, Tell, Context.Scheduler, Log);
 
         // Raise the version when a message changes.
-        _channel = Network.Channel(ChannelName, "7")
+        _channel = Network.Channel(ChannelName, "8")
             .Register<ReplaceRequest>((m, ctx) => _ = _replacer.Replace(ctx.Player, m), NetDirection.ToServer)
             .Register<UndoRequest>((m, ctx) => _ = _replacer.Undo(ctx.Player), NetDirection.ToServer)
             .Register<Notice>((m, _) => Hud.Toast(m.Text, (ToastKind)m.Kind), NetDirection.ToClient)
@@ -136,9 +136,10 @@ public sealed class MaterialReplacerMod : Mod
         if (aim is null && aimed) return;
         var (at, normal, material) = aim ?? (default, (0f, 1f, 0f), (byte)0);
         var diagonals = _settings?.Value.ReplaceDiagonals ?? true;
+        var upToLimit = _settings?.Value.ReplaceUpToLimit ?? true;
         Log.Info($"replace pressed: {mode}, reach {Reach:0.#} m, diagonals {(diagonals ? "on" : "off")}, " +
-                 $"aiming at material {material} at ({at.X:0.00}, {at.Y:0.00}, {at.Z:0.00})");
-        Send(new ReplaceRequest(at, normal.Item1, normal.Item2, normal.Item3, material, mode, Reach, diagonals));
+                 $"up to the limit {(upToLimit ? "on" : "off")}, aiming at material {material} at ({at.X:0.00}, {at.Y:0.00}, {at.Z:0.00})");
+        Send(new ReplaceRequest(at, normal.Item1, normal.Item2, normal.Item3, material, mode, Reach, diagonals, upToLimit));
     }
 
     /// <summary>Moves to the next mode that's switched on; the hint's label shows which. Saving a config is for the tick thread.</summary>
@@ -289,20 +290,23 @@ public sealed class Settings
     [Comment("Ctrl+M offers Replace All: the block you aim at and every touching block of its material.")]
     public bool ReplaceAllOn { get; set; } = true;
 
-    [Comment("How far Replace All spreads from the block you aim at, in metres. The world may allow less."), Range(1, 48, 1)]
+    [Comment("How far Replace All spreads from the block you aim at, in metres. The world may allow less."), Range(1, 40, 1)]
     public float ReplaceAllReach { get; set; } = 12;
 
     [Comment("Replace All also takes blocks that touch only at an edge or a corner, such as the steps of a roof or stairs.")]
     public bool ReplaceDiagonals { get; set; } = true;
+
+    [Comment("When Replace All finds more blocks than the world allows in one go, it replaces the nearest ones up to that limit instead of none. Replace All again for the rest.")]
+    public bool ReplaceUpToLimit { get; set; } = true;
 }
 
 /// <summary>The world's limits (kiln/config/material-replacer-server.json), set by whoever runs the world.</summary>
 public sealed class ServerSettings
 {
-    [Comment("The farthest Replace All may spread from the aimed block, in metres, whatever a player's setting says."), Range(1, 48, 1)]
+    [Comment("The farthest Replace All may spread from the aimed block, in metres, whatever a player's setting says. 40 at most."), Range(1, 40, 1)]
     public float MaxReach { get; set; } = 24;
 
-    [Comment("The most blocks one replace may change. Each block costs one block of the new material outside creative mode."), Range(100, 20000, 100)]
+    [Comment("The most blocks one replace may change. Each block costs one block of the new material outside creative mode."), Range(100, 100000, 100)]
     public int MaxBlocks { get; set; } = 4000;
 
     [Comment("Players may also replace the world's own blocks, such as ruins, inside a base. Each costs one block of the new material and gives nothing back. Creative mode can always.")]

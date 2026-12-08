@@ -22,8 +22,9 @@ In the Kiln menu (Insert), or in `material-replacer-client.json` in Kiln's confi
 - Which modes Ctrl+M switches between. Turn one off to keep to the other.
 - How far Replace All spreads (12 m to start with).
 - Whether Replace All also takes blocks that touch only at an edge or a corner, such as the steps of a roof or stairs (on). Turn it off if it spreads into pieces you meant to keep apart.
+- Whether Replace All, when it finds more blocks than the world allows at once, replaces the nearest ones up to that limit (on). Replace All again for the rest. Off, it replaces none.
 
-Whoever runs the world sets its limits in `material-replacer-server.json`, in the same folder: the farthest reach (24 m), the most blocks one replace may change (4,000), and whether players may replace the world's own blocks, such as ruins (on).
+Whoever runs the world sets its limits in `material-replacer-server.json`, in the same folder: the farthest reach (24 m, 40 m at most), the most blocks one replace may change (4,000), and whether players may replace the world's own blocks, such as ruins (on).
 
 ## Cost
 
