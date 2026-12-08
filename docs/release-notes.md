@@ -8,4 +8,4 @@ Material Replacer 0.2.4: Replace All takes whole roofs and stairs, and much bigg
 
 The host and every player who joins need this version.
 
-Tested on Kiln 0.2.0-dev.32.24. Add the zip in the Kiln Launcher, or unpack it into `<Enshrouded>\kiln\mods\`.
+Tested on Kiln 0.2.0-dev.32.29. Add the zip in the Kiln Launcher, or unpack it into `<Enshrouded>\kiln\mods\`.
