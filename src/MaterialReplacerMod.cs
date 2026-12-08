@@ -304,7 +304,7 @@ public sealed class Settings
 public sealed class ServerSettings
 {
     [Comment("The farthest Replace All may spread from the aimed block, in metres, whatever a player's setting says. 40 at most."), Range(1, 40, 1)]
-    public float MaxReach { get; set; } = 24;
+    public float MaxReach { get; set; } = 40;
 
     [Comment("The most blocks one replace may change. Each block costs one block of the new material outside creative mode."), Range(100, 100000, 100)]
     public int MaxBlocks { get; set; } = 50000;
