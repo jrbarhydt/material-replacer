@@ -2,7 +2,7 @@
 
 An Enshrouded mod for [Kiln](https://github.com/frostdev-ops/kiln). Change the material of blocks you've already built, without tearing them down.
 
-In build mode, pick a shape and a material as usual, put the blueprint over blocks of another material and press **Shift+F**. They become the material you have selected. Hints for the keys show under the game's own build hints.
+In build mode, pick a shape and a material as usual, put the blueprint over blocks of another material and press **Shift+F**. They become the material you have selected. Hints for the keys show in a small panel above the game's own build hints.
 
 | Key | What it does |
 |---|---|

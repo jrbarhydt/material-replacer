@@ -201,31 +201,33 @@ public sealed class MaterialReplacerMod : Mod
 
     // ---- The hints (render thread) ----
 
-    // Measured on the game's build hints at 2560 x 1440, in screen heights: from the middle of the screen to the left
-    // of the "F" key of "Sample Material", and from the bottom of the screen to the middle of each of our lines.
-    // Replace sits just under "Sample Material", whose key it shares. The Ctrl lines stack above "Sample Material",
-    // spaced like the game's list on the right ("First Person Mode", "Fly Mode"), clear of the hotbar below and of the
-    // game's own list to the right.
+    // Measured on the game's build hints at 2560 x 1440, in screen heights: the hints column starts HintLeft right of the
+    // screen's middle (the left of the "F" key of the game's "Sample Material"). Our lines are a panel in that column whose
+    // bottom is PanelBottom up, clear of "Sample Material" below and of the game's own list to the right. The lines are
+    // about 3/4 the size of the game's hints (the game's: a 28 px cap, 21 px text, rows 41 px apart).
     private const float HintLeft = 0.2951f;
-    private const float ReplaceRow = 0.1542f;
-    private const float UndoRow = 0.2153f;
-    private const float ModeRow = 0.2438f;
-    private const float CapHeight = 0.0194f;    // a key cap: 28 px
-    private const float CapRound = 0.0028f;
-    private const float CapLetters = 0.0190f;   // the font size that makes a cap's letters 14 px high
-    private const float CapPad = 0.0035f;       // beside the letters in a wide cap ("ALT", "TAB")
-    private const float TextSize = 0.0280f;     // the font size that makes "Sample Material" 21 px high
-    private const float TextGap = 0.0104f;      // from a cap to its text
-    private const float Bold = 0.0007f;         // the game's text is heavier than Kiln's font: draw it twice, this far apart
+    private const float PanelBottom = 0.2318f;
+    private const float PanelPad = 0.0075f;     // inside the panel, round the lines
+    private const float PanelRound = 0.0070f;
+    private const float RowStep = 0.0222f;
+    private const float CapHeight = 0.0152f;
+    private const float CapRound = 0.0022f;
+    private const float CapLetters = 0.0148f;
+    private const float CapPad = 0.0027f;       // beside the letters in a wide cap ("ALT", "TAB")
+    private const float TextSize = 0.0218f;
+    private const float TextGap = 0.0081f;      // from a cap to its text
+    private const float Bold = 0.0006f;         // the game's text is heavier than Kiln's font: draw it twice, this far apart
 
     private static readonly Color White = new(255, 255, 255, 255);
     private static readonly Color Grey = new(255, 255, 255, 115);
     private static readonly Color CapInk = new(0, 4, 19, 255);
+    private static readonly Color PanelFill = new(8, 12, 22, 165);
+    private static readonly Color PanelEdge = new(255, 255, 255, 45);
 
     /// <summary>
-    /// "[SHIFT] + [F]  Replace Material", "[CTRL] + [M]  Replace Mode" and "[CTRL] + [Z]  Undo Replace" in the game's
-    /// style, under its own "F  Sample Material". Replace is greyed while it would do nothing, and Undo while there's
-    /// nothing to undo, the way the game greys "Undo Build Action". Without a second mode, Undo moves up a row.
+    /// A panel, from the top: "[SHIFT] + [F]  Replace Material" (or Replace All), "[CTRL] + [M]  Replace Mode" and
+    /// "[CTRL] + [Z]  Undo Replace". Replace is greyed while it would do nothing, and Undo while there's nothing to undo,
+    /// the way the game greys "Undo Build Action". Without a second mode there's no mode line.
     /// </summary>
     private void DrawHint(RenderFrameEvent e)
     {
@@ -239,16 +241,33 @@ public sealed class MaterialReplacerMod : Mod
             ? current.PreviewHasBlocks
             : Crosshair.TryGet(out var hit) && hit.IsHit && hit.VoxelMaterial is { } aimed && Replacer.IsBlock(aimed) && aimed != current.Material;
         var action = mode == ReplaceMode.Connected ? "Replace All" : "Replace Material";
-        Line(e, ReplaceRow, _replaceKey, "Shift+F", action, useful);
-        Line(e, UndoRow, _undoKey, "Ctrl+Z", "Undo Replace", current.Undos > 0);
-        if (Modes.Length > 1) Line(e, ModeRow, _modeKey, "Ctrl+M", "Replace Mode", true);
+        var lines = new List<(KeyBinding? Key, string Fallback, string Text, bool Bright)> { (_undoKey, "Ctrl+Z", "Undo Replace", current.Undos > 0) };
+        if (Modes.Length > 1) lines.Add((_modeKey, "Ctrl+M", "Replace Mode", true));
+        lines.Add((_replaceKey, "Shift+F", action, useful));
+
+        // Its width is the widest any of its lines can be, so it doesn't jump when the mode changes.
+        var widest = lines.Max(l => Line(e, 0, 0, l.Key, l.Fallback, l.Text, l.Bright, draw: false));
+        widest = Math.Max(widest, Line(e, 0, 0, _replaceKey, "Shift+F", "Replace Material", true, draw: false));
+        widest = Math.Max(widest, Line(e, 0, 0, _replaceKey, "Shift+F", "Replace All", true, draw: false));
+        var h = e.Height;
+        var left = e.Width / 2f + HintLeft * h;
+        var bottom = h - PanelBottom * h;
+        var top = bottom - (2 * PanelPad + lines.Count * RowStep) * h;
+        e.Draw.FillRect(left - PanelPad * h, top, left + widest + PanelPad * h, bottom, PanelFill, PanelRound * h);
+        e.Draw.Rect(left - PanelPad * h, top, left + widest + PanelPad * h, bottom, PanelEdge, 1f, PanelRound * h);
+        var firstRow = PanelBottom + PanelPad + RowStep / 2;
+        for (var i = 0; i < lines.Count; i++)
+            Line(e, left, firstRow + i * RowStep, lines[i].Key, lines[i].Fallback, lines[i].Text, lines[i].Bright, draw: true);
     }
 
-    /// <summary>One hint: a cap per key of the chord with "+" between them, as the game writes "Z + SPACE", then the text.</summary>
-    private static void Line(RenderFrameEvent e, float row, KeyBinding? binding, string fallback, string text, bool bright)
+    /// <summary>
+    /// One hint at <paramref name="left"/>: a cap per key of the chord with "+" between them, as the game writes
+    /// "Z + SPACE", then the text. Returns its width; with <paramref name="draw"/> off it only measures.
+    /// </summary>
+    private static float Line(RenderFrameEvent e, float left, float row, KeyBinding? binding, string fallback, string text, bool bright, bool draw)
     {
         var h = e.Height;
-        var x = e.Width / 2f + HintLeft * h;
+        var x = left;
         var mid = h - row * h;
         var cap = CapHeight * h;
         var colour = bright ? White : Grey;
@@ -256,23 +275,27 @@ public sealed class MaterialReplacerMod : Mod
         var keys = (binding?.Key.ToString() ?? fallback).Split('+', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         for (var k = 0; k < keys.Length; k++)
         {
-            if (k > 0) x = Write(e, x + TextGap * h * 0.5f, mid, "+", TextSize * h, colour) + TextGap * h * 0.5f;
+            if (k > 0) x = Write(e, x + TextGap * h * 0.5f, mid, "+", TextSize * h, colour, draw) + TextGap * h * 0.5f;
             var label = keys[k].ToUpperInvariant();
             var letters = e.Draw.MeasureText(label, CapLetters * h);
             var width = Math.Max(cap, letters.Width + 2 * CapPad * h);
-            e.Draw.FillRect(x, mid - cap / 2, x + width, mid + cap / 2, colour, CapRound * h);
-            Write(e, x + (width - letters.Width) / 2, mid, label, CapLetters * h, CapInk);
+            if (draw)
+            {
+                e.Draw.FillRect(x, mid - cap / 2, x + width, mid + cap / 2, colour, CapRound * h);
+                Write(e, x + (width - letters.Width) / 2, mid, label, CapLetters * h, CapInk, draw);
+            }
             x += width;
         }
-        Write(e, x + TextGap * h, mid, text, TextSize * h, colour);
+        return Write(e, x + TextGap * h, mid, text, TextSize * h, colour, draw) - left;
     }
 
     /// <summary>Heavier text, centred on <paramref name="mid"/>; returns where it ends.</summary>
-    private static float Write(RenderFrameEvent e, float x, float mid, string text, float size, Color colour)
+    private static float Write(RenderFrameEvent e, float x, float mid, string text, float size, Color colour, bool draw = true)
     {
         var measured = e.Draw.MeasureText(text, size);
         var top = mid - measured.Height / 2;
         var bold = Math.Max(1f, Bold * e.Height);
+        if (!draw) return x + measured.Width + bold;
         e.Draw.Text(x, top, text, colour, size, TextAlign.Left, TextStyle.Plain, false);
         e.Draw.Text(x + bold, top, text, colour, size, TextAlign.Left, TextStyle.Plain, false);
         return x + measured.Width + bold;
