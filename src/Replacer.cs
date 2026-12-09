@@ -55,8 +55,21 @@ internal sealed class Replacer(BlockCatalog blocks, BuildSelection selection, Fu
 
     public string NameOf(byte material) => blocks.NameOf(material);
 
-    /// <summary>How many of the player's replaces can be undone (at most <see cref="UndoDepth"/>).</summary>
-    public int UndoCount(EntityId player) => _done.TryGetValue(player, out var list) ? list.Count : 0;
+    /// <summary>How many of the player's replaces can be undone (at most <see cref="UndoDepth"/>).
+    /// Zero while the player's newest change is another mod's, as Ctrl+Z then leaves this mod's replaces alone.</summary>
+    public int UndoCount(EntityId player) => !_done.TryGetValue(player, out var list) ? 0 : NewestOther(player) is null ? list.Count : 0;
+
+    /// <summary>
+    /// The player's newest journaled change when another mod made it with the player as builder, else null. Ctrl+Z can be
+    /// shared with such a mod: each takes back only its own newest change, so one press undoes one change, newest first.
+    /// </summary>
+    private JournalInfo? NewestOther(EntityId player)
+    {
+        if (!_done.TryGetValue(player, out var list) || list.Count == 0) return null;
+        var journal = Build.History(Build.JournalOwner(new BuildOptions { Actor = player }));
+        var newest = journal.Count == 0 ? null : journal.MaxBy(e => e.Id);
+        return newest is null || newest.Label == Label || list.Any(d => d.JournalId == newest.Id) ? null : newest;
+    }
 
     public Task Replace(EntityId player, ReplaceRequest m)
     {
@@ -592,6 +605,11 @@ internal sealed class Replacer(BlockCatalog blocks, BuildSelection selection, Fu
         if (!_done.TryGetValue(player, out var list) || list.Count == 0)
         {
             tell(player, "Nothing to undo.", ToastKind.Info);
+            return;
+        }
+        if (NewestOther(player) is { } other)
+        {
+            log.Info($"player {player.Value}: undo pressed, but their newest change is journal {other.Id} \"{other.Label}\", not a replace: left to its mod");
             return;
         }
         var last = list[^1];
