@@ -76,7 +76,29 @@ internal sealed class Replacer(BlockCatalog blocks, BuildSelection selection, Fu
         if (m.Mode != ReplaceMode.Connected)
             log.Info($"player {player.Value}: {m.Mode}, aiming at {(IsBlock(m.From) ? NameOf(m.From) : "no block")} " +
                      $"at ({m.At.X:0.00}, {m.At.Y:0.00}, {m.At.Z:0.00}), surface facing ({m.NormalX:0.00}, {m.NormalY:0.00}, {m.NormalZ:0.00})");
+        if (m.From != 0) LogAimedCells(player, m);
         return Once(player, () => ReplaceCore(player, m));
+    }
+
+    /// <summary>
+    /// Logged to plan replacing terrain: the cells along the surface's normal at the aimed point, one cell deep under the
+    /// surface, the surface's own cell and the one in front of it, each with its kind, material, fill and who placed it.
+    /// </summary>
+    private void LogAimedCells(EntityId player, ReplaceRequest m)
+    {
+        if (!double.IsFinite(m.At.X) || !double.IsFinite(m.At.Y) || !double.IsFinite(m.At.Z)) return;
+        var n = new Vector3(m.NormalX, m.NormalY, m.NormalZ);
+        n = float.IsFinite(n.X) && float.IsFinite(n.Y) && float.IsFinite(n.Z) && n.LengthSquared() > 1e-6f ? Vector3.Normalize(n) : Vector3.UnitY;
+        var cells = new List<string>(3);
+        foreach (var (name, depth) in new[] { ("deeper", -0.75f), ("surface", -0.25f), ("in front", 0.25f) })
+        {
+            var at = new WorldPosition(m.At.X + n.X * depth, m.At.Y + n.Y * depth, m.At.Z + n.Z * depth);
+            var q = Build.BlockAt(at);
+            cells.Add(q.Ok && q.Info is { } b
+                ? $"{name} {Build.CellOf(at)}: {b.Kind} {b.Material} {NameOf(b.Material)}, fill {b.Fill}, {b.Provenance}"
+                : $"{name} {Build.CellOf(at)}: unread ({q.Refusal}: {q.Reason})");
+        }
+        log.Info($"player {player.Value}: aimed at material {m.From} {NameOf(m.From)}; cells {string.Join("; ", cells)}");
     }
 
     public Task Undo(EntityId player)

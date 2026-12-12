@@ -34,12 +34,20 @@ internal sealed class BuildSelection(BlockCatalog blocks, Logger log)
         // Without the cursor component we can't tell build mode apart, so count a selected material as enough.
         var building = hasCursor ? shape != 0 : material != 0;
 
+        // Not used yet: the terrain menu's material and the overgrowth one, logged to plan replacing terrain.
+        uint terrainItem = hasSlots ? slots.materialSelection.terrainMaterialItemId : 0;
+        uint overgrowthItem = hasSlots ? slots.materialSelection.overgrowthMaterialItemId : 0;
+
         Trace(player, $"cursor {(hasCursor ? $"{shape:x8} {shapeName}" : "unreadable")}, " +
-                      $"materials {(hasSlots ? $"wall {wallItem:x8} roof {roofItem:x8}" : "unreadable")} -> " +
+                      $"materials {(hasSlots ? $"wall {wallItem:x8} roof {roofItem:x8} terrain {Describe(terrainItem)} overgrowth {Describe(overgrowthItem)}" : "unreadable")} -> " +
                       $"{(building ? "building" : "not building")} with {blocks.NameOf(material)}");
         return new Current(building, Replacer.IsBlock(material) ? material : (byte)0, shapeName,
             hasCursor ? cursor.cursorEntityId.id : 0);
     }
+
+    /// <summary>An item id for the log: the id, the item's name and the voxel material it places.</summary>
+    private static string Describe(uint item) =>
+        item == 0 ? "none" : $"{item:x8} {Items.Get(new ItemId(item))?.Name ?? "?"} (material {Build.MaterialOf(item)})";
 
     /// <summary>Logs what was read whenever it changes, so a first test in a real game shows what the reads see.</summary>
     private void Trace(EntityId player, string line)

@@ -26,7 +26,10 @@ internal sealed class BlockCatalog(Logger log)
                 map[(byte)m] = item;
         }
         if (map.Count == 0) return null;   // the world hasn't loaded its items yet: try again later
-        log.Info($"{map.Count} building materials have a block item");
+        log.Info($"{map.Count(e => Replacer.IsBlock(e.Key))} building materials have a block item");
+        // Logged to plan replacing terrain: which terrain materials an item places, and so could be paid with.
+        log.Info("terrain materials with an item: " + string.Join(", ", map.Where(e => !Replacer.IsBlock(e.Key)).OrderBy(e => e.Key)
+            .Select(e => $"{e.Key} {e.Value.Name} \"{e.Value.DisplayName}\"")));
         return _byMaterial = map;
     }
 }

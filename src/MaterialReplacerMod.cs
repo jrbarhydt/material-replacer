@@ -158,7 +158,8 @@ public sealed class MaterialReplacerMod : Mod
     /// <summary>Build mode: the hammer's own screen, which Tab opens. Not the hammer just held, chat, menus or the material catalog.</summary>
     private static bool BuildingScreen(HudScreen hud) => hud is HudScreen.BlueprintMultiTool;
 
-    /// <summary>The building block under the crosshair, or null after telling the player why not.</summary>
+    /// <summary>The block or terrain under the crosshair, or null after telling the player why not. Terrain goes to the
+    /// server too, which logs its cells (to plan replacing terrain) and then says to aim at a block.</summary>
     private (WorldPosition At, (float X, float Y, float Z) Normal, byte Material)? Aim(bool complain)
     {
         if (!Crosshair.Available)
@@ -168,15 +169,16 @@ public sealed class MaterialReplacerMod : Mod
             return null;
         }
         if (!Crosshair.TryGet(out var hit) || !hit.IsHit || hit.Position is not { } at || hit.VoxelMaterial is not { } material
-            || !Replacer.IsBlock(material))
+            || material == 0)
         {
             if (complain)
             {
-                Log.Info($"replace pressed: not aiming at a building block (hit {hit.IsHit}, material {hit.VoxelMaterial?.ToString() ?? "none"})");
+                Log.Info($"replace pressed: not aiming at a block (hit {hit.IsHit}, material {hit.VoxelMaterial?.ToString() ?? "none"})");
                 Hud.Toast("Aim at a block first.");
             }
             return null;
         }
+        if (!Replacer.IsBlock(material)) Log.Info($"replace pressed: aiming at terrain, material {material}");
         var normal = hit.Normal is { } n ? ((float)n.X, (float)n.Y, (float)n.Z) : (0f, 1f, 0f);
         return (at, normal, material);
     }
@@ -243,6 +245,7 @@ public sealed class MaterialReplacerMod : Mod
     /// </summary>
     private void DrawHint(RenderFrameEvent e)
     {
+        LogScreen(e.Screen.Hud);
         var building = _current is { Building: true, Material: not 0 } && e.Screen.InGame && BuildingScreen(e.Screen.Hud);
         UpdateKeys(building, e.Screen.Hud);
         if (!building || _current is not { } current) return;
@@ -270,6 +273,19 @@ public sealed class MaterialReplacerMod : Mod
         var firstRow = PanelBottom + PanelPad + RowStep / 2;
         for (var i = 0; i < lines.Count; i++)
             Line(e, left, firstRow + i * RowStep, lines[i].Key, lines[i].Fallback, lines[i].Text, lines[i].Bright, draw: true);
+    }
+
+    private HudScreen _loggedHud;   // render thread only
+
+    /// <summary>Logged to plan replacing terrain: which of the game's build screens is open (the hammer's, its material
+    /// catalog, the terrain menu, …), when it changes to or from one of them.</summary>
+    private void LogScreen(HudScreen hud)
+    {
+        if (hud == _loggedHud) return;
+        static bool Builds(HudScreen s) => s.ToString() is var n && (n.Contains("MultiTool") || n.Contains("Terraforming"));
+        if (Builds(hud) || Builds(_loggedHud))
+            Log.Info($"screen: {hud}, building {_current?.Building ?? false}, material {_current?.Name ?? "none"}");
+        _loggedHud = hud;
     }
 
     /// <summary>
