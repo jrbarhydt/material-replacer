@@ -184,9 +184,21 @@ public sealed class MaterialReplacerMod : Mod
     private void Send<T>(T message) where T : INetMessage<T>
     {
         if (_channel!.SendToServer(message)) return;
-        Hud.Toast(Network.ServerHasKiln
-            ? "This world doesn't have Material Replacer."
-            : "Material Replacer needs Kiln on the world you're in.", ToastKind.Warning);
+        var why = WhyNotSent();
+        Log.Info($"not sent: {why}");
+        Hud.Toast(why, ToastKind.Warning);
+    }
+
+    /// <summary>Players without the mod may join, so a player with another version of it can be on the world too.</summary>
+    private string WhyNotSent()
+    {
+        if (!Network.ServerHasKiln) return "Material Replacer needs Kiln on the world you're in.";
+        var mine = Context.Info;
+        var theirs = Network.Server?.Mods?.FirstOrDefault(m => m.Id == mine.Id);
+        if (theirs is null) return "This world doesn't have Material Replacer.";
+        if (theirs.Version != mine.Version)
+            return $"This world runs Material Replacer {theirs.Version} and you have {mine.Version}. Use the same version.";
+        return "Material Replacer can't reach the world. Try joining again.";
     }
 
     private IEnumerable<KeyBinding> Keys => new[] { _replaceKey, _modeKey, _undoKey }.OfType<KeyBinding>();

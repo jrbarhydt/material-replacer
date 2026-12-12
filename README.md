@@ -38,7 +38,9 @@ In Kiln's creative mode, replacing is free and works on any block.
 
 ## Install
 
-The world and every player who joins it need Kiln and this mod.
+The world needs Kiln and this mod. Players need it only to replace blocks: others can join without it and see the changed blocks as usual. In the Kiln Launcher, a world's modpack offers it to players who join without it. Players who use it need the same version as the world.
+
+To require the world's mods from every player, whoever runs the world sets `modSync` to `refuse` in Kiln's `network.json`.
 
 Add the zip in the Kiln Launcher, or unpack it into `<Enshrouded>\kiln\mods\`, so the files end up in `kiln\mods\material-replacer\`.
 
