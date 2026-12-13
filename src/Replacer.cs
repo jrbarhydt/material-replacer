@@ -8,19 +8,21 @@ namespace MaterialReplacer;
 /// The server side: replaces, payment and undo. Runs on the tick thread (network handlers and their continuations).
 ///
 /// What a replace takes:
-///   Replace Material (<see cref="ReplaceMode.Shape"/>): every built block inside the blueprint preview, the shape the
-///   game shows where left-click would build. Any material but the one selected.
-///   Replace All (<see cref="ReplaceMode.Connected"/>): the aimed block and every block of its material touching it,
+///   Blocks and terrain alike: whatever material is selected (the terrain one while a terrain shape is held) replaces
+///   whatever is there, block or terrain.
+///   Replace Material (<see cref="ReplaceMode.Shape"/>): every block and all terrain inside the blueprint preview, the
+///   shape the game shows where left-click would build. Any material but the one selected.
+///   Replace All (<see cref="ReplaceMode.Connected"/>): the aimed cell and every cell of its material touching it,
 ///   by a face, or also by an edge or a corner when the player's setting says so (the steps of roofs and stairs touch
-///   only there), within the player's reach setting. It stays inside the aimed block's base (or outside every base) and skips
-///   protected places, so it never spreads into someone else's base. The world's settings cap the reach and the blocks
+///   only there), within the player's reach setting. It stays inside the aimed cell's base (or outside every base) and skips
+///   protected places, so it never spreads into someone else's base. The world's settings cap the reach and the cells
 ///   per replace.
 /// What it costs:
-///   Creative mode (/creative): nothing, and any block can be replaced.
-///   Normal play: like building by hand. Each block costs one block of the new material, from your bag first and then the
-///   base's Magic chests, and gives back one block of its old material. Only blocks players built are replaced; the
-///   world's ruins are left alone, unless the world's settings allow them (<see cref="ServerSettings.ReplaceWorldBlocks"/>):
-///   then inside a base they cost the same and give nothing back. Undo trades the blocks back.
+///   Creative mode (/creative): nothing, and anything can be replaced.
+///   Normal play: like building by hand (<see cref="PriceOf"/>), from your bag first and then the base's Magic chests.
+///   Only what players built is replaced; the world's own (ruins, and terrain where the world had ground) is left
+///   alone, unless the world's settings allow it (<see cref="ServerSettings.ReplaceWorldBlocks"/>): then inside a base
+///   it costs the same, and gives back what digging it would (nothing for a ruin's block). Undo trades the items back.
 /// Who may: inside a base, only players whose user group may edit bases, and never where a Kiln protection zone (a
 /// protected base) denies building. The base's chests are used only by players who may open its inventories and where no
 /// zone keeps the player from a chest. Every item move is recorded (<see cref="Ledger"/>), so a replace or undo that fails
@@ -39,10 +41,18 @@ internal sealed class Replacer(BlockCatalog blocks, BuildSelection selection, Fu
     private const int UndoDepth = 20;
     private const double FixedOne = 4294967296.0;   // the game's positions are 32.32 fixed-point metres
 
-    /// <summary>One replace, so undo can trade the blocks back: each changed cell (its index in the box) and its old
-    /// material, whether it was the world's own (nothing was given back for it), and where it was (its base is looked up
+    // What the game's hammer charges for terrain, measured on 12 December 2026: a 2 m terrain cube (64 cells) costs 4 and
+    // gives 4 back when removed; removing the world's own ground with it gives 1.
+    private const int TerrainCellsPerItem = 16;
+    private const int WorldTerrainCellsPerItem = 64;
+
+    /// <summary>One cell a replace changes: its index in the box, what it held and what it holds now, and whether it was
+    /// the world's own.</summary>
+    private readonly record struct Cell(int Index, Voxel Old, Voxel New, bool World);
+
+    /// <summary>One replace, so undo can trade the items back: each changed cell, and where it was (its base is looked up
     /// again at undo: a base's id changes when its altars do).</summary>
-    private sealed record Done(long JournalId, CellBox Box, (int Index, byte Old, bool World)[] Cells, byte To, bool Paid, WorldPosition At);
+    private sealed record Done(long JournalId, CellBox Box, Cell[] Cells, byte To, bool Paid, WorldPosition At);
 
     private readonly Dictionary<EntityId, List<Done>> _done = [];
     private readonly HashSet<EntityId> _busy = [];
@@ -74,7 +84,7 @@ internal sealed class Replacer(BlockCatalog blocks, BuildSelection selection, Fu
     public Task Replace(EntityId player, ReplaceRequest m)
     {
         if (m.Mode != ReplaceMode.Connected)
-            log.Info($"player {player.Value}: {m.Mode}, aiming at {(IsBlock(m.From) ? NameOf(m.From) : "no block")} " +
+            log.Info($"player {player.Value}: {m.Mode}, aiming at {(m.From != 0 ? NameOf(m.From) : "nothing")} " +
                      $"at ({m.At.X:0.00}, {m.At.Y:0.00}, {m.At.Z:0.00}), surface facing ({m.NormalX:0.00}, {m.NormalY:0.00}, {m.NormalZ:0.00})");
         if (m.From != 0) LogAimedCells(player, m);
         return Once(player, () => ReplaceCore(player, m));
@@ -154,15 +164,15 @@ internal sealed class Replacer(BlockCatalog blocks, BuildSelection selection, Fu
         return (lo, hi, how);
     }
 
-    /// <summary>Whether the preview holds a built block that isn't the selected material (for the hint; the world's
-    /// ruins count too, so the hint may light where a replace will then say no).</summary>
+    /// <summary>Whether the preview holds a block or terrain that isn't the selected material (for the hint; the world's
+    /// own count too, so the hint may light where a replace will then say no).</summary>
     public bool PreviewHasBlocks(BuildSelection.Current current)
     {
         if (current.Material == 0 || Preview(current) is not { } preview) return false;
         var box = CellBox.FromCorners(preview.Lo, preview.Hi);
         if (!Build.TryRead(box, out var cells)) return false;
         foreach (var v in cells)
-            if (IsBlock(v.Material) && v.Material != current.Material) return true;
+            if (Solid(v) && v.Material != current.Material) return true;
         return false;
     }
 
@@ -174,12 +184,12 @@ internal sealed class Replacer(BlockCatalog blocks, BuildSelection selection, Fu
         var current = selection.Read(player);
         if (!current.Building)
         {
-            tell(player, "Open build mode and pick a block material first.", ToastKind.Info);
+            tell(player, "Open build mode and pick a material first.", ToastKind.Info);
             return;
         }
         if (current.Material == 0)
         {
-            tell(player, "Pick a block material in build mode first.", ToastKind.Info);
+            tell(player, "Pick a material in build mode first.", ToastKind.Info);
             return;
         }
         if (!Enum.IsDefined(m.Mode)) return;
@@ -229,7 +239,7 @@ internal sealed class Replacer(BlockCatalog blocks, BuildSelection selection, Fu
     }
 
     /// <summary>The cells a replace takes (<see cref="Mask"/>), and which of them are the world's own (<see cref="World"/>:
-    /// paid for, but nothing given back).
+    /// paid for, giving back what digging them would: nothing for a ruin's block).
     /// <see cref="More"/>: Replace All stopped at the world's limit, and there are more blocks to replace.
     /// <see cref="Found"/>: Replace All's line for the log, what it found and how long it looked.</summary>
     private readonly record struct Picked(CellBox Box, Voxel[] Before, bool[] Mask, bool[] World, WorldPosition Where, bool More = false,
@@ -248,7 +258,7 @@ internal sealed class Replacer(BlockCatalog blocks, BuildSelection selection, Fu
         ? "The world's own blocks can only be replaced inside a base."
         : "Only blocks you built can be replaced, not the world's own.";
 
-    /// <summary>Replace Material: every built block in the blueprint preview but the selected material.</summary>
+    /// <summary>Replace Material: every block and all terrain in the blueprint preview but the selected material.</summary>
     private async Task<Picked?> PickPreview(EntityId player, BuildSelection.Current current, byte to, bool creative)
     {
         if (Preview(current) is not { } preview)
@@ -275,8 +285,7 @@ internal sealed class Replacer(BlockCatalog blocks, BuildSelection selection, Fu
         for (var x = 0; x < box.SizeX; x++)
         {
             var i = box.Index(x, y, z);
-            var material = before[i].Material;
-            if (!IsBlock(material) || material == to) continue;
+            if (!Solid(before[i]) || before[i].Material == to) continue;
             if (!creative)
             {
                 var provenance = ProvenanceOf(box, (x, y, z));
@@ -303,11 +312,11 @@ internal sealed class Replacer(BlockCatalog blocks, BuildSelection selection, Fu
         return new Picked(box, before, mask, world, middle);
     }
 
-    /// <summary>Replace All: the aimed block and every block of its material touching it, within the reach, in the
-    /// aimed block's base and not protected.</summary>
+    /// <summary>Replace All: the aimed block or terrain and everything of its material touching it, within the reach, in
+    /// the aimed cell's base and not protected.</summary>
     private async Task<Picked?> PickConnected(EntityId player, ReplaceRequest m, byte to, bool creative)
     {
-        if (!IsBlock(m.From) || !double.IsFinite(m.At.X) || !double.IsFinite(m.At.Y) || !double.IsFinite(m.At.Z))
+        if (m.From == 0 || !double.IsFinite(m.At.X) || !double.IsFinite(m.At.Y) || !double.IsFinite(m.At.Z))
         {
             tell(player, "Aim at a block first.", ToastKind.Info);
             return null;
@@ -349,7 +358,7 @@ internal sealed class Replacer(BlockCatalog blocks, BuildSelection selection, Fu
         {
             var (bx, by, bz) = (x - box.X, y - box.Y, z - box.Z);
             if (bx < 0 || by < 0 || bz < 0 || bx >= box.SizeX || by >= box.SizeY || bz >= box.SizeZ) continue;
-            if (before[box.Index(bx, by, bz)].Material != m.From) continue;
+            if (before[box.Index(bx, by, bz)] is var v && (v.Material != m.From || !Solid(v))) continue;
             var distance = Distance(Build.CenterOf(new CellPos(x, y, z)), inside);
             if (distance <= AimSearch && distance < nearest) (seed, nearest) = ((bx, by, bz), distance);
         }
@@ -407,7 +416,7 @@ internal sealed class Replacer(BlockCatalog blocks, BuildSelection selection, Fu
                 var n = (X: c.X + dx, Y: c.Y + dy, Z: c.Z + dz);
                 if (n.X < 0 || n.Y < 0 || n.Z < 0 || n.X >= box.SizeX || n.Y >= box.SizeY || n.Z >= box.SizeZ) continue;
                 var j = box.Index(n.X, n.Y, n.Z);
-                if (check[j] || before[j].Material != m.From) continue;
+                if (check[j] || before[j].Material != m.From || !Solid(before[j])) continue;
                 check[j] = true;
                 if (Keep(player, box, n, home, creative, skips) is not { } isWorld) continue;
                 if (count >= limit.MaxBlocks)
@@ -475,7 +484,7 @@ internal sealed class Replacer(BlockCatalog blocks, BuildSelection selection, Fu
         var mask = (bool[])p.Mask.Clone();
         var gone = 0;
         for (var i = 0; i < mask.Length; i++)
-            if (mask[i] && now[i].Material != from) { mask[i] = false; gone++; }
+            if (mask[i] && (now[i].Material != from || !Solid(now[i]))) { mask[i] = false; gone++; }
         if (gone > 0) log.Info($"player {player.Value}: {gone} blocks changed while Replace All looked, left out");
         if (gone > 0 && Array.IndexOf(mask, true) < 0)
         {
@@ -509,43 +518,38 @@ internal sealed class Replacer(BlockCatalog blocks, BuildSelection selection, Fu
         return p with { Box = s, Before = before, Mask = mask, World = world };
     }
 
-    /// <summary>Gives the old blocks back (not the world's own), pays, writes and remembers it for undo; on any failure
-    /// every item goes back.</summary>
+    /// <summary>Gives the old materials back (what digging them would give), pays, writes and remembers it for undo; on
+    /// any failure every item goes back.</summary>
     private async Task Commit(EntityId player, Picked p, byte to, ItemInfo? toItem, bool creative)
     {
         var (box, before, mask, world, at) = (p.Box, p.Before, p.Mask, p.World, p.Where);
         var clock = Stopwatch.StartNew();
         long paid = 0, written = 0;
         var after = (Voxel[])before.Clone();
-        var olds = new Dictionary<byte, int>();
-        var count = 0;
+        var cells = new List<Cell>();
         for (var i = 0; i < before.Length; i++)
         {
             if (!mask[i]) continue;
-            after[i] = Voxel.Of(to, before[i].Fill);   // a building block's fill is its paint: keep it
-            if (!world[i]) olds[before[i].Material] = olds.GetValueOrDefault(before[i].Material) + 1;
-            count++;
+            after[i] = Becomes(before[i], to);
+            cells.Add(new Cell(i, before[i], after[i], world[i]));
         }
+        var price = PriceOf(cells);
+        var take = price.Take.GetValueOrDefault(to);
 
         var ledger = new Ledger(log);
         var options = new BuildOptions { Actor = player, Flags = BuildFlags.InBases | BuildFlags.RespectZones, Label = Label };
         var owner = Build.JournalOwner(options);
         var newestBefore = Newest(owner);
-        var changed = new List<(int Index, byte Old, bool World)>();
+        var changed = new List<Cell>();
         try
         {
             if (!creative)
             {
-                // The old blocks first: once they all have a place, paying can't strand any of them.
-                foreach (var (material, n) in olds)
+                // The old materials first: once they all have a place, paying can't strand any of them. A material no
+                // item places gives nothing back.
+                foreach (var (material, n) in price.Give)
                 {
-                    if (blocks.ItemFor(material) is not { } oldItem)
-                    {
-                        await ledger.Rollback();
-                        LogFound(player, p);
-                        tell(player, $"{NameOf(material)} can't be built with, so it can't be replaced outside creative mode.", ToastKind.Warning);
-                        return;
-                    }
+                    if (blocks.ItemFor(material) is not { } oldItem) continue;
                     var left = await ledger.Put(player, ChestsFor(player, at, deposit: true), oldItem.Id, n);
                     if (left > 0)
                     {
@@ -555,14 +559,14 @@ internal sealed class Replacer(BlockCatalog blocks, BuildSelection selection, Fu
                         return;
                     }
                 }
-                var short_ = await ledger.Take(player, ChestsFor(player, at, deposit: false), toItem!.Id, count);
+                var short_ = await ledger.Take(player, ChestsFor(player, at, deposit: false), toItem!.Id, take);
                 if (short_ != 0)
                 {
                     await ledger.Rollback();
                     LogFound(player, p);
                     tell(player, short_ < 0
                         ? "Couldn't take the blocks to pay with. Try again."
-                        : $"You need {count} {NameOf(to)} for that, and you're {short_} short.", ToastKind.Warning);
+                        : $"You need {take} {NameOf(to)} for that, and you're {short_} short.", ToastKind.Warning);
                     return;
                 }
             }
@@ -580,8 +584,8 @@ internal sealed class Replacer(BlockCatalog blocks, BuildSelection selection, Fu
 
             // What really changed, cell by cell, read back.
             var readBack = Build.TryRead(box, out var now);
-            for (var i = 0; i < mask.Length; i++)
-                if (mask[i] && (!readBack || now[i].Material == to)) changed.Add((i, before[i].Material, world[i]));
+            foreach (var c in cells)
+                if (!readBack || now[c.Index].Material == to) changed.Add(c);
         }
         catch
         {
@@ -590,16 +594,16 @@ internal sealed class Replacer(BlockCatalog blocks, BuildSelection selection, Fu
         }
 
         // Fewer cells changed than were paid for: trade back the difference.
-        if (!creative && changed.Count < count)
+        var settled = price;
+        if (!creative && changed.Count < cells.Count)
         {
-            var chests = ChestsFor(player, at, deposit: true);
-            await ledger.Put(player, chests, toItem!.Id, count - changed.Count, notify: false);
-            foreach (var (material, n) in olds)
-            {
-                var extra = n - changed.Count(c => c.Old == material && !c.World);
-                if (extra > 0 && blocks.ItemFor(material) is { } oldItem)
-                    await ledger.Take(player, ChestsFor(player, at, deposit: false), oldItem.Id, extra);
-            }
+            settled = PriceOf(changed);
+            foreach (var (material, n) in Less(price.Take, settled.Take))
+                if (blocks.ItemFor(material) is { } item)
+                    await ledger.Put(player, ChestsFor(player, at, deposit: true), item.Id, n, notify: false);
+            foreach (var (material, n) in Less(price.Give, settled.Give))
+                if (blocks.ItemFor(material) is { } item)
+                    await ledger.Take(player, ChestsFor(player, at, deposit: false), item.Id, n);
         }
 
         // The journal entry of this write: the newest of ours, and newer than any before it.
@@ -608,11 +612,16 @@ internal sealed class Replacer(BlockCatalog blocks, BuildSelection selection, Fu
         else
             log.Warn($"player {player.Value}: the replace wasn't journaled, so it can't be undone");
 
-        log.Info($"player {player.Value}: {p.Found ?? $"{count} blocks"}, paid in {paid} ms, written in {written - paid} ms");
+        var used = settled.Take.GetValueOrDefault(to);
+        var gave = string.Join(", ", settled.Give.Select(e => $"{e.Value} {NameOf(e.Key)}"));
+        log.Info($"player {player.Value}: {p.Found ?? $"{cells.Count} blocks"}, " +
+                 (creative ? "creative, " : $"took {used} {NameOf(to)}, gave back {(gave.Length > 0 ? gave : "nothing")}, ") +
+                 $"paid in {paid} ms, written in {written - paid} ms");
 
-        var from = changed.Select(c => c.Old).Distinct().ToArray();
+        var from = changed.Select(c => c.Old.Material).Distinct().ToArray();
         var what = from.Length == 1 ? NameOf(from[0]) : "blocks";
-        var cost = creative || changed.Count == 1 ? "" : $" ({changed.Count} blocks)";
+        // A block costs one item a cell; terrain doesn't, so it says how many it used.
+        var cost = creative ? "" : !IsBlock(to) ? $" ({used} used)" : changed.Count == 1 ? "" : $" ({changed.Count} blocks)";
         tell(player, p.More
             ? $"Replaced {what} with {NameOf(to)} ({changed.Count} blocks, the most the world allows at once). Replace All again for the rest."
             : $"Replaced {what} with {NameOf(to)}{cost}.", ToastKind.Success);
@@ -640,6 +649,7 @@ internal sealed class Replacer(BlockCatalog blocks, BuildSelection selection, Fu
         var ours = Build.TryRead(last.Box, out var before)
             ? last.Cells.Where(c => before[c.Index].Material == last.To).ToArray()
             : last.Cells;
+        var price = PriceOf(ours);
 
         var ledger = new Ledger(log);
         UndoResult? undone;
@@ -647,27 +657,30 @@ internal sealed class Replacer(BlockCatalog blocks, BuildSelection selection, Fu
         {
             if (last.Paid && ours.Length > 0)
             {
-                // The old blocks go back into the wall, the new ones come out of it: take the old (not the world's own:
-                // those weren't given), make room for the new.
-                foreach (var group in ours.Where(c => !c.World).GroupBy(c => c.Old))
+                // The old materials go back in place, the new ones come out: take back what was given, make room for
+                // what was paid.
+                foreach (var (material, n) in price.Give)
                 {
-                    if (blocks.ItemFor(group.Key) is not { } oldItem) continue;
-                    var short_ = await ledger.Take(player, ChestsFor(player, last.At, deposit: false), oldItem.Id, group.Count());
+                    if (blocks.ItemFor(material) is not { } oldItem) continue;
+                    var short_ = await ledger.Take(player, ChestsFor(player, last.At, deposit: false), oldItem.Id, n);
                     if (short_ != 0)
                     {
                         await ledger.Rollback();
                         tell(player, short_ < 0
                             ? "Couldn't take the blocks back. Try again."
-                            : $"To undo, you need the {group.Count()} {NameOf(group.Key)} you got back. You're {short_} short.", ToastKind.Warning);
+                            : $"To undo, you need the {n} {NameOf(material)} you got back. You're {short_} short.", ToastKind.Warning);
                         return;
                     }
                 }
-                if (blocks.ItemFor(last.To) is { } toItem
-                    && await ledger.Put(player, ChestsFor(player, last.At, deposit: true), toItem.Id, ours.Length) > 0)
+                foreach (var (material, n) in price.Take)
                 {
-                    await ledger.Rollback();
-                    tell(player, $"Make room for {ours.Length} {NameOf(last.To)} first, in your bag or the base's chests.", ToastKind.Warning);
-                    return;
+                    if (blocks.ItemFor(material) is not { } toItem) continue;
+                    if (await ledger.Put(player, ChestsFor(player, last.At, deposit: true), toItem.Id, n) > 0)
+                    {
+                        await ledger.Rollback();
+                        tell(player, $"Make room for {n} {NameOf(material)} first, in your bag or the base's chests.", ToastKind.Warning);
+                        return;
+                    }
                 }
             }
             undone = await Build.UndoEntry(last.JournalId);
@@ -690,18 +703,17 @@ internal sealed class Replacer(BlockCatalog blocks, BuildSelection selection, Fu
         {
             // Settle by what the undo really put back: cells of ours that hold their old material now.
             var restored = Build.TryRead(last.Box, out var now)
-                ? ours.Where(c => now[c.Index].Material == c.Old).ToArray()
+                ? ours.Where(c => now[c.Index].Material == c.Old.Material).ToArray()
                 : ours;
             if (restored.Length < ours.Length)
             {
-                foreach (var group in ours.Where(c => !c.World).GroupBy(c => c.Old))
-                {
-                    var back = group.Count() - restored.Count(c => c.Old == group.Key && !c.World);
-                    if (back > 0 && blocks.ItemFor(group.Key) is { } oldItem)
-                        await ledger.Put(player, ChestsFor(player, last.At, deposit: true), oldItem.Id, back, notify: false);
-                }
-                if (blocks.ItemFor(last.To) is { } toItem)
-                    await ledger.Take(player, ChestsFor(player, last.At, deposit: false), toItem.Id, ours.Length - restored.Length);
+                var back = PriceOf(restored);
+                foreach (var (material, n) in Less(price.Give, back.Give))
+                    if (blocks.ItemFor(material) is { } oldItem)
+                        await ledger.Put(player, ChestsFor(player, last.At, deposit: true), oldItem.Id, n, notify: false);
+                foreach (var (material, n) in Less(price.Take, back.Take))
+                    if (blocks.ItemFor(material) is { } toItem)
+                        await ledger.Take(player, ChestsFor(player, last.At, deposit: false), toItem.Id, n);
             }
         }
         tell(player, ours.Length < last.Cells.Length || undone.CellsKept > 0 ? "Undone, except where you've built since." : "Undone.", ToastKind.Success);
@@ -748,6 +760,54 @@ internal sealed class Replacer(BlockCatalog blocks, BuildSelection selection, Fu
 
     /// <summary>Materials 128 to 255 are building blocks; below that is terrain.</summary>
     public static bool IsBlock(byte material) => material >= 128;
+
+    /// <summary>Whether a cell holds something to replace: a building block (whatever its fill, which is its paint) or
+    /// terrain that fills it at least partly.</summary>
+    private static bool Solid(Voxel v) => IsBlock(v.Material) || v.Material != 0 && v.Fill > 0;
+
+    /// <summary>
+    /// What a cell becomes. A block keeps its paint; terrain keeps how full it is, so slopes keep their shape. A block
+    /// turned to terrain fills its cell, and terrain turned to a block is a whole block, unpainted.
+    /// </summary>
+    private static Voxel Becomes(Voxel old, byte to) =>
+        IsBlock(to) == IsBlock(old.Material) ? Voxel.Of(to, old.Fill) : Voxel.Of(to, IsBlock(to) ? (byte)0 : (byte)255);
+
+    /// <summary>
+    /// What replacing these cells costs, like building by hand: the items of the new material it takes, and of the old
+    /// materials it gives back, by material. A block is one item. Terrain goes by how full its cells are, 16 full cells
+    /// an item: rounded up to pay (at least one) and down to give back. The world's own blocks give nothing back, and its
+    /// ground one item per 64 cells, as digging it does.
+    /// </summary>
+    private static (Dictionary<byte, int> Take, Dictionary<byte, int> Give) PriceOf(IEnumerable<Cell> cells)
+    {
+        var take = new Dictionary<byte, int>();
+        var give = new Dictionary<byte, int>();
+        var newFill = new Dictionary<byte, long>();
+        var oldFill = new Dictionary<byte, long>();
+        var oldWorldFill = new Dictionary<byte, long>();
+        foreach (var c in cells)
+        {
+            var (to, from) = (c.New.Material, c.Old.Material);
+            if (IsBlock(to)) take[to] = take.GetValueOrDefault(to) + 1;
+            else newFill[to] = newFill.GetValueOrDefault(to) + c.New.Fill;
+            if (IsBlock(from)) { if (!c.World) give[from] = give.GetValueOrDefault(from) + 1; }
+            else if (c.World) oldWorldFill[from] = oldWorldFill.GetValueOrDefault(from) + c.Old.Fill;
+            else oldFill[from] = oldFill.GetValueOrDefault(from) + c.Old.Fill;
+        }
+        const long Full = 255;
+        foreach (var (m, fill) in newFill)
+            if (fill > 0) take[m] = take.GetValueOrDefault(m) + (int)Math.Max(1, (fill + Full * TerrainCellsPerItem - 1) / (Full * TerrainCellsPerItem));
+        foreach (var (m, fill) in oldFill)
+            give[m] = give.GetValueOrDefault(m) + (int)(fill / (Full * TerrainCellsPerItem));
+        foreach (var (m, fill) in oldWorldFill)
+            give[m] = give.GetValueOrDefault(m) + (int)(fill / (Full * WorldTerrainCellsPerItem));
+        foreach (var m in give.Where(e => e.Value == 0).Select(e => e.Key).ToList()) give.Remove(m);
+        return (take, give);
+    }
+
+    /// <summary>What <paramref name="a"/> has more of than <paramref name="b"/>, by material.</summary>
+    private static Dictionary<byte, int> Less(Dictionary<byte, int> a, Dictionary<byte, int> b) =>
+        a.Select(e => (e.Key, Value: e.Value - b.GetValueOrDefault(e.Key))).Where(e => e.Value > 0).ToDictionary(e => e.Key, e => e.Value);
 
     private static double Distance(WorldPosition a, WorldPosition b)
     {

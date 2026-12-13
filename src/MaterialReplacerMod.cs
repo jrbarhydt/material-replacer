@@ -254,7 +254,7 @@ public sealed class MaterialReplacerMod : Mod
         var mode = Mode;
         var useful = mode == ReplaceMode.Shape
             ? current.PreviewHasBlocks
-            : Crosshair.TryGet(out var hit) && hit.IsHit && hit.VoxelMaterial is { } aimed && Replacer.IsBlock(aimed) && aimed != current.Material;
+            : Crosshair.TryGet(out var hit) && hit.IsHit && hit.VoxelMaterial is { } aimed && aimed != 0 && aimed != current.Material;
         var action = mode == ReplaceMode.Connected ? "Replace All" : "Replace Material";
         var lines = new List<(KeyBinding? Key, string Fallback, string Text, bool Bright)> { (_undoKey, "Ctrl+Z", "Undo Replace", current.Undos > 0) };
         if (Modes.Length > 1) lines.Add((_modeKey, "Ctrl+M", "Replace Mode", true));
@@ -358,9 +358,9 @@ public sealed class ServerSettings
     [Comment("The farthest Replace All may spread from the aimed block, in metres, whatever a player's setting says. 40 at most."), Range(1, 40, 1)]
     public float MaxReach { get; set; } = 40;
 
-    [Comment("The most blocks one replace may change. Each block costs one block of the new material outside creative mode."), Range(100, 100000, 100)]
+    [Comment("The most blocks one replace may change, terrain counted in half-metre cells. Outside creative mode each block costs one block of the new material, and terrain one item per 16 cells."), Range(100, 100000, 100)]
     public int MaxBlocks { get; set; } = 50000;
 
-    [Comment("Players may also replace the world's own blocks, such as ruins, inside a base. Each costs one block of the new material and gives nothing back. Creative mode can always.")]
+    [Comment("Players may also replace the world's own blocks and ground, such as ruins and the soil under a base, inside a base. They cost the same; ruins give nothing back, and ground gives back what digging it would. Creative mode can always.")]
     public bool ReplaceWorldBlocks { get; set; } = true;
 }

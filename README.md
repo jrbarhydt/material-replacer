@@ -1,8 +1,8 @@
 # Material Replacer
 
-An Enshrouded mod for [Kiln](https://github.com/frostdev-ops/kiln). Change the material of blocks you've already built, without tearing them down.
+An Enshrouded mod for [Kiln](https://github.com/frostdev-ops/kiln). Change the material of blocks and terrain you've already built, without tearing them down.
 
-In build mode, pick a shape and a material as usual, put the blueprint over blocks of another material and press **Shift+F**. They become the material you have selected. Hints for the keys show in a small panel above the game's own build hints.
+In build mode, pick a shape and a material as usual, put the blueprint over blocks of another material and press **Shift+F**. They become the material you have selected. With a shape from the terrain row, they become the terrain material you have selected: turn farm soil into fertilised soil without digging it up, or a wall into soil. Hints for the keys show in a small panel above the game's own build hints.
 
 | Key | What it does |
 |---|---|
@@ -10,8 +10,8 @@ In build mode, pick a shape and a material as usual, put the blueprint over bloc
 | Ctrl+M | Switch between Replace Material and Replace All |
 | Ctrl+Z | Undo your last replace |
 
-- **Replace Material** (the default): changes every block inside the blueprint preview, the ghost shape the game shows before you build. For stairs, roofs and walls with a door or window, it covers the whole box around the shape.
-- **Replace All**: changes the block you're aiming at and every connected block of the same material, such as a whole wall or floor. It stops at the edge of that block's base, so it never spreads into someone else's.
+- **Replace Material** (the default): changes every block and all terrain inside the blueprint preview, the ghost shape the game shows before you build. For stairs, roofs, ramps and walls with a door or window, it covers the whole box around the shape.
+- **Replace All**: changes the block or terrain you're aiming at and everything connected to it of the same material, such as a whole wall, floor or soil plot. It stops at the edge of that base, so it never spreads into someone else's.
 
 The keys work in build mode only. You can change them in the Kiln menu (Insert), Keys tab.
 
@@ -24,13 +24,13 @@ In the Kiln menu (Insert), or in `material-replacer-client.json` in Kiln's confi
 - Whether Replace All also takes blocks that touch only at an edge or a corner, such as the steps of a roof or stairs (on). Turn it off if it spreads into pieces you meant to keep apart.
 - Whether Replace All, when it finds more blocks than the world allows at once, replaces the nearest ones up to that limit (on). Replace All again for the rest. Off, it replaces none.
 
-Whoever runs the world sets its limits in `material-replacer-server.json`, in the same folder: the farthest reach (40 m, also the most it can be), the most blocks one replace may change (50,000), and whether players may replace the world's own blocks, such as ruins (on).
+Whoever runs the world sets its limits in `material-replacer-server.json`, in the same folder: the farthest reach (40 m, also the most it can be), the most blocks one replace may change (50,000), and whether players may replace the world's own blocks and ground, such as ruins (on).
 
 ## Cost
 
-It works like building by hand. Each block you replace costs one block of the new material, taken from your bag first and then the base's Magic chests. You get the old block back. Undo trades the blocks back too.
+It works like building by hand. Each block you replace costs one block of the new material, taken from your bag first and then the base's Magic chests. You get the old block back. Terrain costs what the game charges for it, one terrain block for every 16 half-metre cells (a 2 m cube costs 4), and gives back what digging it would. Undo trades the blocks back too.
 
-The world's own blocks can be replaced too, but only inside a base, unless the world turns that off. They cost the same, and you get nothing back for them.
+The world's own blocks and ground can be replaced too, but only inside a base, unless the world turns that off. They cost the same. You get nothing back for ruins, and for the world's ground what digging it gives (a quarter of what it gives for terrain you placed). Terrain you laid where there was ground counts as the world's.
 
 Inside a base, you need the server's right to edit bases, and Kiln's protected bases keep strangers out. The base's chests are used only if you may open its inventories. If anything goes wrong halfway, every block goes back where it came from.
 
