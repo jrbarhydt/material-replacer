@@ -1,11 +1,13 @@
-Material Replacer 0.2.4: Replace All takes whole roofs and stairs, and much bigger builds.
+Material Replacer 0.3.0: replace terrain too.
 
-- Replace All now spreads to blocks that touch only at an edge or a corner, so a sloped roof or a staircase changes whole instead of one row. Turn off "Replace Diagonals" in the settings to keep it to blocks touching face to face. Thanks to Marabetha for reporting it.
-- Replace All can change up to 50,000 blocks at once (was 4,000), and spreads the work out so a large build doesn't make the game stutter. Thanks to raigdmg for asking.
-- When a build has more blocks than the world allows at once, Replace All replaces the nearest ones; press it again for the rest. Turn off "Replace Up To Limit" to replace none instead, as before.
-- The world's farthest reach is now 40 m (was 24 m), and 40 m at most: 48 m didn't work. Your own reach still starts at 12 m; raise it in the settings for a large build.
-- Already have a `material-replacer-server.json`? It keeps its old numbers. Raise `maxBlocks` and `maxReach` there or in the Kiln menu.
+- Replace terrain as well as blocks. Pick a shape from the terrain row and a terrain material, and Shift+F turns what's in the blueprint, or with Replace All the whole connected patch, into it. Upgrade farm soil without digging it up and remaking your paths, or turn a stone house into a hill. It works the other way too: a block material turns terrain into blocks. Thanks to Marabetha for the idea.
+- Terrain costs what the game charges for it: one terrain block per 16 half-metre cells (a 2 m cube costs 4). You get back what digging would give: the same for terrain you placed, a quarter of that for the world's own ground. Blocks still cost one each.
+- The world's own ground can be replaced inside a base, like ruins, under the same world setting. Soil you laid where there was ground counts as the world's.
+- Replace Material now changes the terrain inside the blueprint too, so a block preview sunk into the ground turns that ground into the new material.
+- Players without the mod can now join the world and see the changes as usual. If your version differs from the world's, Shift+F says so.
+- Ctrl+Z leaves a newer change made by another mod to that mod, so one press undoes one change, newest first.
+- The key hints are smaller and sit on a rounded panel.
 
-The host and every player who joins need this version.
+The host and every player who uses the mod need this version.
 
-Tested on Kiln 0.2.0-dev.32.29. Add the zip in the Kiln Launcher, or unpack it into `<Enshrouded>\kiln\mods\`.
+Tested on Kiln 0.2.0-dev.32.37. Add the zip in the Kiln Launcher, or unpack it into `<Enshrouded>\kiln\mods\`.

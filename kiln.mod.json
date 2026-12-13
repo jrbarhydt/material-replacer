@@ -1,11 +1,29 @@
 {
   "id": "material-replacer",
   "name": "Material Replacer",
-  "version": "0.2.4",
-  "description": "Replace the material of blocks you've already built. In build mode, press Shift+F to turn the blocks inside the blueprint into the material you have selected (Ctrl+M: everything connected to the block you aim at). Costs one block of the new material per block and gives the old ones back, or is free in creative mode.",
+  "version": "0.3.0",
+  "description": "Replace the material of blocks and terrain you've already built. In build mode, press Shift+F to turn what's inside the blueprint into the material you have selected, a terrain material with a shape from the terrain row (Ctrl+M: everything connected to what you aim at). Costs what building it by hand would and gives the old material back, or is free in creative mode.",
   "license": "MIT",
   "apiVersion": "0.2.22",
   "side": "both",
   "entryAssembly": "MaterialReplacer.dll",
-  "updates": { "provider": "github", "repository": "jrbarhydt/material-replacer" }
+  "updates": {
+    "provider": "github",
+    "repository": "jrbarhydt/material-replacer"
+  },
+  "changelog": [
+    {
+      "version": "0.3.0",
+      "date": "2026-12-12",
+      "notes": [
+        "Replace terrain as well as blocks. Pick a shape from the terrain row and a terrain material, and Shift+F turns what's in the blueprint, or with Replace All the whole connected patch, into it. Upgrade farm soil without digging it up, or turn a stone house into a hill. A block material turns terrain into blocks too. Thanks to Marabetha for the idea.",
+        "Terrain costs what the game charges: one terrain block per 16 half-metre cells (a 2 m cube costs 4). You get back what digging would give.",
+        "The world's own ground can be replaced inside a base, like ruins. Soil you laid where there was ground counts as the world's.",
+        "Replace Material now changes the terrain inside the blueprint too, so a block preview sunk into the ground changes that ground.",
+        "Players without the mod can join the world. If your version differs from the world's, Shift+F says so.",
+        "Ctrl+Z leaves a newer change made by another mod to that mod, so one press undoes one change, newest first.",
+        "Smaller key hints, on a rounded panel."
+      ]
+    }
+  ]
 }
