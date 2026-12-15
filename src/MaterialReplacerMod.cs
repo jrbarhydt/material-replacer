@@ -11,7 +11,8 @@ namespace MaterialReplacer;
 ///   its material touching it (Replace All).
 ///   Undo (Ctrl+Z): put back your last replace.
 ///   Restricted materials (Ctrl+L, creative mode, when the world allows it): a list of the materials no item places, such
-///   as lava and bedrock. The one picked replaces instead of the build menu's (<see cref="RestrictedMaterials"/>).
+///   as lava and bedrock. The one picked replaces instead of the build menu's (<see cref="RestrictedMaterials"/>). The
+///   game's F (Sample Material) on one of them picks it too, as the game's own sample can't.
 ///   The keys work in build mode only, where hints for them sit under the game's own "F  Sample Material".
 ///   Ctrl doesn't make the character dodge in build mode.
 /// The keys can be changed in the Kiln menu (Insert), Keys tab. The mode, which modes Ctrl+M offers, and how far Replace
@@ -37,6 +38,10 @@ public sealed class MaterialReplacerMod : Mod
     private KeyBinding? _replaceKey, _modeKey, _undoKey, _restrictedKey;
     private UiWindow? _restrictedWindow;
     private string _search = "";                          // the list's search, render thread only
+    private volatile int[] _recent = [];                  // the restricted materials picked last, newest first
+    private volatile bool _samplePressed;                 // F went down: the draw looks at what's aimed at
+    private KeyListener? _sampleListener;
+    private const int RecentCount = 6;
     private VoxelMaterialCatalog? _materials;            // read once, for the restricted list's names
 
     public override void OnLoad()
@@ -80,6 +85,15 @@ public sealed class MaterialReplacerMod : Mod
                 key.Enabled = false;
             }
             Events.On<RenderFrameEvent>(DrawHint);
+            _recent = LoadRecent();
+            // The game's F (Sample Material) can't take a material no item places. Listen to it, without taking it from
+            // the game, and pick such a material when it's aimed at (SampleRestricted).
+            _sampleListener = KeyInput.Listen(p =>
+            {
+                if (p.Down && !p.Repeat && !p.TextInput && p.VirtualKey == 0x46 && p.Mods == KeyMods.None) _samplePressed = true;
+                return false;
+            }, KeyListenFlags.None);
+            if (!_sampleListener.Ok) Log.Warn($"F on a restricted material won't pick it: {_sampleListener.Reason}");
         }
     }
 
@@ -265,26 +279,80 @@ public sealed class MaterialReplacerMod : Mod
             ui.TextDisabled("The game's materials aren't read yet.");
             return;
         }
-        ui.TextWrapped("Lava burns, the shroud drains your timer and bedrock can't be dug, as in the world.");
+        ui.TextWrapped("Lava burns, the shroud drains your timer and bedrock can't be dug, as in the world. " +
+                       "F on one of these in the world picks it too.");
         ui.InputText("Search", ref _search, 64);
         if (ui.Selectable("The build menu's material", !current.Restricted)) Pick(0);
         var search = _search.Trim();
-        foreach (var block in new[] { false, true })
+        var all = RestrictedMaterials.List(catalog);
+        var recent = _recent.Select(c => RestrictedMaterials.Get(catalog, (byte)c)).OfType<RestrictedMaterials.Entry>();
+        Section("Recent", recent);
+        Section("Terrain", all.Where(e => !e.Block));
+        Section("Building blocks", all.Where(e => e.Block));
+
+        // A section that folds, with how many it holds. While searching, every section with a match opens.
+        void Section(string title, IEnumerable<RestrictedMaterials.Entry> entries)
         {
-            ui.Separator(block ? "Building blocks" : "Terrain");
-            foreach (var e in RestrictedMaterials.List(catalog))
-            {
-                if (e.Block != block || search.Length > 0 && !e.Name.Contains(search, StringComparison.OrdinalIgnoreCase)) continue;
-                if (ui.Selectable($"{e.Name}##{e.Cell}", current.Restricted && current.Material == e.Cell)) Pick(e.Cell);
-            }
+            var shown = entries.Where(e => search.Length == 0 || e.Name.Contains(search, StringComparison.OrdinalIgnoreCase)).ToList();
+            if (shown.Count == 0) return;
+            if (search.Length > 0) ui.SetNextItemOpen(true);
+            if (!ui.CollapsingHeader($"{title} ({shown.Count})###{title}", defaultOpen: true)) return;
+            foreach (var e in shown)
+                if (ui.Selectable($"{e.Name}##{title}{e.Cell}", current.Restricted && current.Material == e.Cell)) Pick(e.Cell);
         }
+    }
+
+    /// <summary>F in build mode, aimed at a restricted material: pick it, as the game's own sample can't. Anything else is
+    /// left to the game.</summary>
+    private void SampleRestricted()
+    {
+        if (_current is not { RestrictedAllowed: true } current || _materials is not { } catalog) return;
+        if (!Crosshair.TryGet(out var hit) || !hit.IsHit || hit.VoxelMaterial is not { } cell || cell == 0) return;
+        if (RestrictedMaterials.Get(catalog, cell) is not { } e || current.Restricted && current.Material == cell) return;
+        Log.Info($"F on restricted material {cell} {e.Name}: picking it");
+        Pick(cell);
     }
 
     private void Pick(byte material)
     {
         Log.Info($"restricted list: picked {(material == 0 ? "the build menu's material" : $"material {material}")}");
         _restrictedWindow?.Hide();
+        if (material != 0)
+        {
+            var recent = _recent.Where(c => c != material).Prepend(material).Take(RecentCount).ToArray();
+            _recent = recent;
+            Client.Post(() => SaveRecent(recent));
+        }
         Client.Post(() => Send(new PickMaterial(material)));
+    }
+
+    private string RecentFile => Path.Combine(Context.DataDirectory, "recent-restricted.txt");
+
+    /// <summary>The restricted materials picked last, from the mod's data folder: numbers, newest first.</summary>
+    private int[] LoadRecent()
+    {
+        try
+        {
+            return File.Exists(RecentFile)
+                ? File.ReadAllText(RecentFile).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                    .Select(t => int.TryParse(t, out var c) ? c : 0).Where(c => c is > 0 and < 256).Distinct().Take(RecentCount).ToArray()
+                : [];
+        }
+        catch (Exception e)
+        {
+            Log.Warn($"recent restricted materials not read: {e.GetType().Name}: {e.Message}");
+            return [];
+        }
+    }
+
+    private void SaveRecent(int[] recent)
+    {
+        try
+        {
+            Directory.CreateDirectory(Context.DataDirectory);
+            File.WriteAllText(RecentFile, string.Join(",", recent));
+        }
+        catch (Exception e) { Log.Warn($"recent restricted materials not saved: {e.GetType().Name}: {e.Message}"); }
     }
 
     // ---- The hints (render thread) ----
@@ -322,6 +390,11 @@ public sealed class MaterialReplacerMod : Mod
         LogScreen(e.Screen.Hud);
         var building = _current is { Building: true, Material: not 0 } && e.Screen.InGame && BuildingScreen(e.Screen.Hud);
         UpdateKeys(building, e.Screen.Hud);
+        if (_samplePressed)
+        {
+            _samplePressed = false;
+            if (building && !e.MenuOpen && !e.Capturing) SampleRestricted();
+        }
         if (!building || _current is not { } current) return;
         if (e.MenuOpen || e.Capturing) return;
 
