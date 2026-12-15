@@ -1,6 +1,6 @@
 Material Replacer 0.4.0: lava, bedrock and the other restricted materials.
 
-- In creative mode, replace with materials no item places, which the build menu doesn't list: lava, shroud lava, bedrock, ores, slime and more. Ctrl+L in build mode opens the list, with your recent picks on top, sections that fold and a search. Whoever runs the world turns it on with the Restricted Materials setting (off to start with).
+- In creative mode, replace with materials no item places, which the build menu doesn't list: lava, shroud lava, bedrock, ores, slime and more. Ctrl+L in build mode opens the list, with your recent picks on top, sections that fold and a search. Whoever runs the world turns it on with the Restricted Materials setting (off to start with). Thanks to Sabayanne for the idea.
 - F (Sample Material) aimed at lava, bedrock or another of them picks it, which the game's own sample can't.
 - They act as they do in the world: lava burns, shroud lava drains your shroud timer, and bedrock can't be dug, only replaced again.
 - Picking a material in the build menu, or leaving creative mode, goes back to the build menu's material.
