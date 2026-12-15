@@ -44,6 +44,14 @@ public sealed record Notice(string Text, byte Kind) : INetMessage<Notice>
     public static Notice Decode(ref NetReader r) => new(r.String(300), r.Byte());
 }
 
+/// <summary>Server to player: show the aimed material's number under the crosshair (while the test grid of materials
+/// no item places is up), or stop.</summary>
+public sealed record ShowMaterials(bool On) : INetMessage<ShowMaterials>
+{
+    public void Encode(NetWriter w) => w.Bool(On);
+    public static ShowMaterials Decode(ref NetReader r) => new(r.Bool());
+}
+
 /// <summary>Server to player, when it changes: whether they're in build mode, the block material selected there,
 /// whether the blueprint preview holds blocks Replace Material would change, and how many replaces they can undo.</summary>
 public sealed record Selection(bool Building, byte Material, string Name, bool PreviewHasBlocks, byte Undos) : INetMessage<Selection>

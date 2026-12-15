@@ -25,6 +25,7 @@ public sealed class MaterialReplacerMod : Mod
     private NetChannel? _channel;
     private BuildSelection? _selection;
     private Replacer? _replacer;
+    private Samples? _samples;
 
     // On the server: what each player's game was last told.
     private readonly Dictionary<EntityId, Selection> _told = [];
@@ -33,6 +34,8 @@ public sealed class MaterialReplacerMod : Mod
     private volatile Selection? _current;
     private ModConfig<Settings>? _settings;
     private KeyBinding? _replaceKey, _modeKey, _undoKey;
+    private volatile bool _showMaterials;                 // the test grid is up: show the aimed material's number
+    private VoxelMaterialCatalog? _materials;            // read once, for those numbers' names
 
     public override void OnLoad()
     {
@@ -40,13 +43,16 @@ public sealed class MaterialReplacerMod : Mod
         var limits = Config.Register<ServerSettings>(ConfigKind.Server);
         _selection = new BuildSelection(blocks, Log);
         _replacer = new Replacer(blocks, _selection, () => limits.Value, Tell, Context.Scheduler, Log);
+        _samples = new Samples((player, on) => _channel!.SendTo(player, new ShowMaterials(on)), Log);
+        _ = LoadMaterials();
 
         // Raise the version when a message changes.
-        _channel = Network.Channel(ChannelName, "8")
+        _channel = Network.Channel(ChannelName, "9")
             .Register<ReplaceRequest>((m, ctx) => _ = _replacer.Replace(ctx.Player, m), NetDirection.ToServer)
             .Register<UndoRequest>((m, ctx) => _ = _replacer.Undo(ctx.Player), NetDirection.ToServer)
             .Register<Notice>((m, _) => Hud.Toast(m.Text, (ToastKind)m.Kind), NetDirection.ToClient)
-            .Register<Selection>((m, _) => _current = m, NetDirection.ToClient);
+            .Register<Selection>((m, _) => _current = m, NetDirection.ToClient)
+            .Register<ShowMaterials>((m, _) => _showMaterials = m.On, NetDirection.ToClient);
 
         Context.Tick.Post += (in TickInfo tick) =>
         {
@@ -67,6 +73,7 @@ public sealed class MaterialReplacerMod : Mod
                 key.Enabled = false;
             }
             Events.On<RenderFrameEvent>(DrawHint);
+            Events.On<RenderFrameEvent>(DrawMaterial);
         }
     }
 
@@ -74,8 +81,26 @@ public sealed class MaterialReplacerMod : Mod
     private void OnLeft(PlayerLeftEvent e)
     {
         _replacer?.Forget(e.Player.Entity);
+        _samples?.Forget(e.Player.Entity);
         _selection?.Forget(e.Player.Entity);
         _told.Remove(e.Player.Entity);
+    }
+
+    /// <summary>"/mr samples": in creative mode, build (or take down) a test grid of every material no item places, to
+    /// name them.</summary>
+    [Command("mr samples", Description = "In creative mode: build a cube of every material no item places (lava, bedrock, ...), or take them down")]
+    private Task MaterialSamples(CommandContext c) => _samples?.Toggle(c) ?? Task.CompletedTask;
+
+    /// <summary>The game's materials, with names where Kiln has them, for the test grid and its numbers.</summary>
+    private async Task LoadMaterials()
+    {
+        try
+        {
+            var catalog = await Content.LoadVoxelMaterialsAsync();
+            if (!catalog.Available) Log.Warn($"the game's materials can't be read: {catalog.Reason}");
+            else _materials = catalog;
+        }
+        catch (Exception e) { Log.Warn($"the game's materials can't be read: {e.GetType().Name}: {e.Message}"); }
     }
 
     private void Tell(EntityId player, string text, ToastKind kind)
@@ -273,6 +298,22 @@ public sealed class MaterialReplacerMod : Mod
         var firstRow = PanelBottom + PanelPad + RowStep / 2;
         for (var i = 0; i < lines.Count; i++)
             Line(e, left, firstRow + i * RowStep, lines[i].Key, lines[i].Fallback, lines[i].Text, lines[i].Bright, draw: true);
+    }
+
+    /// <summary>While the test grid is up: the aimed material's number and what Kiln knows of it, under the crosshair.</summary>
+    private void DrawMaterial(RenderFrameEvent e)
+    {
+        if (!_showMaterials || !e.Screen.InGame || e.MenuOpen) return;
+        if (!Crosshair.TryGet(out var hit) || !hit.IsHit || hit.VoxelMaterial is not { } cell || cell == 0) return;
+        var m = _materials?.Get(cell);
+        var text = m is null ? $"Material {cell}" : $"Material {cell}: {m.Label ?? m.Name} ({m.Kind}, {m.Hardness})";
+        var h = e.Height;
+        var size = TextSize * h;
+        var width = e.Draw.MeasureText(text, size).Width;
+        var (x, mid) = (e.Width / 2f - width / 2, h / 2f + 0.05f * h);
+        e.Draw.FillRect(x - PanelPad * h, mid - RowStep * h / 2 - PanelPad * h, x + width + PanelPad * h, mid + RowStep * h / 2 + PanelPad * h,
+            PanelFill, PanelRound * h);
+        Write(e, x, mid, text, size, White);
     }
 
     private HudScreen _loggedHud;   // render thread only
