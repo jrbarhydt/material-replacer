@@ -53,9 +53,19 @@ public sealed record ShowMaterials(bool On) : INetMessage<ShowMaterials>
 }
 
 /// <summary>Server to player, when it changes: whether they're in build mode, the block material selected there,
-/// whether the blueprint preview holds blocks Replace Material would change, and how many replaces they can undo.</summary>
-public sealed record Selection(bool Building, byte Material, string Name, bool PreviewHasBlocks, byte Undos) : INetMessage<Selection>
+/// whether the blueprint preview holds blocks Replace Material would change, how many replaces they can undo, whether
+/// they may pick a restricted material (creative mode, and the world allows it) and whether the material is one.</summary>
+public sealed record Selection(bool Building, byte Material, string Name, bool PreviewHasBlocks, byte Undos, bool RestrictedAllowed,
+    bool Restricted) : INetMessage<Selection>
 {
-    public void Encode(NetWriter w) => w.Bool(Building).Byte(Material).String(Name).Bool(PreviewHasBlocks).Byte(Undos);
-    public static Selection Decode(ref NetReader r) => new(r.Bool(), r.Byte(), r.String(120), r.Bool(), r.Byte());
+    public void Encode(NetWriter w) =>
+        w.Bool(Building).Byte(Material).String(Name).Bool(PreviewHasBlocks).Byte(Undos).Bool(RestrictedAllowed).Bool(Restricted);
+    public static Selection Decode(ref NetReader r) => new(r.Bool(), r.Byte(), r.String(120), r.Bool(), r.Byte(), r.Bool(), r.Bool());
+}
+
+/// <summary>Player to server: replace with this restricted material from now on, or with 0 go back to the build menu's.</summary>
+public sealed record PickMaterial(byte Material) : INetMessage<PickMaterial>
+{
+    public void Encode(NetWriter w) => w.Byte(Material);
+    public static PickMaterial Decode(ref NetReader r) => new(r.Byte());
 }
