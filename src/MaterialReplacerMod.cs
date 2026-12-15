@@ -279,7 +279,7 @@ public sealed class MaterialReplacerMod : Mod
             ui.TextDisabled("The game's materials aren't read yet.");
             return;
         }
-        ui.TextWrapped("Lava burns, the shroud drains your timer and bedrock can't be dug, as in the world. " +
+        ui.TextWrapped("Lava burns, shroud lava drains your shroud timer and bedrock can't be dug, as in the world. " +
                        "F on one of these in the world picks it too.");
         ui.InputText("Search", ref _search, 64);
         if (ui.Selectable("The build menu's material", !current.Restricted)) Pick(0);
@@ -509,7 +509,7 @@ public sealed class ServerSettings
     [Comment("The most blocks one replace may change, terrain counted in half-metre cells. Outside creative mode each block costs one block of the new material, and terrain one item per 16 cells."), Range(100, 100000, 100)]
     public int MaxBlocks { get; set; } = 50000;
 
-    [Comment("In creative mode, players may also pick materials no item places from a list (Ctrl+L in build mode): the world's lava, bedrock and shroud, ores, slime and a few unused building materials. Lava burns and the shroud drains its timer, as in the world. Bedrock can't be dug, only replaced again.")]
+    [Comment("In creative mode, players may also pick materials no item places from a list (Ctrl+L in build mode): the world's lava, shroud lava and bedrock, ores, slime and a few unused building materials. Lava burns and shroud lava drains your shroud timer, as in the world. Bedrock can't be dug, only replaced again.")]
     public bool RestrictedMaterials { get; set; }
 
     [Comment("Players may also replace the world's own blocks and ground, such as ruins and the soil under a base, inside a base. They cost the same; ruins give nothing back, and ground gives back what digging it would. Creative mode can always.")]

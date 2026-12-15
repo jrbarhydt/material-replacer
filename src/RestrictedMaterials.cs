@@ -3,7 +3,7 @@ using Kiln;
 namespace MaterialReplacer;
 
 /// <summary>
-/// The materials no item places, so the build menu can't offer them: the world's lava, bedrock and shroud, ores, slime,
+/// The materials no item places, so the build menu can't offer them: the world's lava, shroud lava and bedrock, ores, slime,
 /// and a few old building materials the game no longer uses. Creative mode can pick them from a list (Ctrl+L) when the
 /// world allows it (<see cref="ServerSettings.RestrictedMaterials"/>).
 /// </summary>
@@ -14,13 +14,13 @@ internal static class RestrictedMaterials
 
     /// <summary>
     /// Names for the ones the game has none for, from a play test on 15 December 2026 (a grid of each, built in creative mode). The world's own effects
-    /// come with them: lava sets you on fire, you sink into the shroud and its timer runs, and bedrock can't be dug.
+    /// come with them: lava sets you on fire, you sink into shroud lava and your shroud timer runs, and bedrock can't be dug.
     /// The others are Kiln's, after what digging them gives (Copper Ore).
     /// </summary>
     private static readonly Dictionary<int, string> Names = new()
     {
         [5] = "Bedrock",
-        [16] = "Shroud",
+        [16] = "Shroud Lava",
         [34] = "Lava",
         [129] = "Blue (unused)",
         [131] = "Green (unused)",
