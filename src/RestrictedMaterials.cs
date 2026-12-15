@@ -13,7 +13,7 @@ internal static class RestrictedMaterials
     public readonly record struct Entry(byte Cell, string Name, bool Block);
 
     /// <summary>
-    /// Names for the ones the game has none for, from a play test on 15 December 2026 (/mr samples). The world's own effects
+    /// Names for the ones the game has none for, from a play test on 15 December 2026 (a grid of each, built in creative mode). The world's own effects
     /// come with them: lava sets you on fire, you sink into the shroud and its timer runs, and bedrock can't be dug.
     /// The others are Kiln's, after what digging them gives (Copper Ore).
     /// </summary>
