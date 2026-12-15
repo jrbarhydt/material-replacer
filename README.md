@@ -9,11 +9,21 @@ In build mode, pick a shape and a material as usual, put the blueprint over bloc
 | Shift+F | Replace with your selected material |
 | Ctrl+M | Switch between Replace Material and Replace All |
 | Ctrl+Z | Undo your last replace |
+| Ctrl+L | The list of restricted materials, such as lava and bedrock (creative mode, if the world allows it) |
+| F | Aimed at a restricted material: pick it. On anything else, the game's own Sample Material |
 
 - **Replace Material** (the default): changes every block and all terrain inside the blueprint preview, the ghost shape the game shows before you build. For stairs, roofs, ramps and walls with a door or window, it covers the whole box around the shape.
 - **Replace All**: changes the block or terrain you're aiming at and everything connected to it of the same material, such as a whole wall, floor or soil plot. It stops at the edge of that base, so it never spreads into someone else's.
 
-The keys work in build mode only. You can change them in the Kiln menu (Insert), Keys tab.
+The keys work in build mode only. You can change them in the Kiln menu (Insert), Keys tab, except F, which follows the game's.
+
+## Restricted materials
+
+In creative mode you can also replace with materials no item places, which the build menu doesn't list: lava, shroud lava, bedrock, ores, slime and a few unused building materials. Whoever runs the world turns this on (Restricted Materials, below).
+
+In build mode, Ctrl+L opens the list: your recent picks on top, then terrain and building blocks, with a search. Or aim at one in the world and press F. Shift+F then replaces with it, in either mode, and the hint shows its name. Picking a material in the build menu, or leaving creative mode, goes back to the build menu's material.
+
+They act as they do in the world: lava burns, shroud lava drains your shroud timer, and bedrock can't be dug, only replaced again.
 
 ## Settings
 
@@ -24,7 +34,7 @@ In the Kiln menu (Insert), or in `material-replacer-client.json` in Kiln's confi
 - Whether Replace All also takes blocks that touch only at an edge or a corner, such as the steps of a roof or stairs (on). Turn it off if it spreads into pieces you meant to keep apart.
 - Whether Replace All, when it finds more blocks than the world allows at once, replaces the nearest ones up to that limit (on). Replace All again for the rest. Off, it replaces none.
 
-Whoever runs the world sets its limits in `material-replacer-server.json`, in the same folder: the farthest reach (40 m, also the most it can be), the most blocks one replace may change (50,000), and whether players may replace the world's own blocks and ground, such as ruins (on).
+Whoever runs the world sets its limits in `material-replacer-server.json`, in the same folder: the farthest reach (40 m, also the most it can be), the most blocks one replace may change (50,000), whether players may replace the world's own blocks and ground, such as ruins (on), and whether players in creative mode may use restricted materials (off).
 
 ## Cost
 

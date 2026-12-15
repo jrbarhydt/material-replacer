@@ -1,7 +1,7 @@
 {
   "id": "material-replacer",
   "name": "Material Replacer",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Replace the material of blocks and terrain you've already built. In build mode, press Shift+F to turn what's inside the blueprint into the material you have selected, a terrain material with a shape from the terrain row (Ctrl+M: everything connected to what you aim at). Costs what building it by hand would and gives the old material back, or is free in creative mode.",
   "license": "MIT",
   "apiVersion": "0.2.22",
@@ -12,6 +12,16 @@
     "repository": "jrbarhydt/material-replacer"
   },
   "changelog": [
+    {
+      "version": "0.4.0",
+      "date": "2026-12-15",
+      "notes": [
+        "In creative mode, replace with materials no item places, which the build menu doesn't list: lava, shroud lava, bedrock, ores, slime and more. Ctrl+L in build mode opens the list, with your recent picks on top, sections that fold and a search. Whoever runs the world turns it on with the Restricted Materials setting (off to start with).",
+        "F (Sample Material) aimed at lava, bedrock or another of them picks it, which the game's own sample can't.",
+        "They act as they do in the world: lava burns, shroud lava drains your shroud timer, and bedrock can't be dug, only replaced again.",
+        "Picking a material in the build menu, or leaving creative mode, goes back to the build menu's material."
+      ]
+    },
     {
       "version": "0.3.0",
       "date": "2026-12-12",
