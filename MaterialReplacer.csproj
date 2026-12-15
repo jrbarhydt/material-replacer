@@ -16,6 +16,8 @@
     <GenerateDependencyFile>false</GenerateDependencyFile>
     <CopyLocalLockFileAssemblies>false</CopyLocalLockFileAssemblies>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <!-- KILNX033: Kiln's game-look UI (experimental): the controller's button pictures in the hints. -->
+    <NoWarn>$(NoWarn);KILNX033</NoWarn>
   </PropertyGroup>
 
   <ItemGroup>

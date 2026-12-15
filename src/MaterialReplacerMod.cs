@@ -85,6 +85,7 @@ public sealed class MaterialReplacerMod : Mod
                 key.Enabled = false;
             }
             Events.On<RenderFrameEvent>(DrawHint);
+            PadHints.Start(Log);
             _recent = LoadRecent();
             // The game's F (Sample Material) can't take a material no item places. Listen to it, without taking it from
             // the game, and pick such a material when it's aimed at (SampleRestricted).
@@ -448,10 +449,16 @@ public sealed class MaterialReplacerMod : Mod
         var cap = CapHeight * h;
         var colour = bright ? White : Grey;
 
-        var keys = (binding?.Key.ToString() ?? fallback).Split('+', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        // With a controller in use, its buttons: the game's pictures of them.
+        var (keys, pad) = PadHints.Keys(binding, fallback);
         for (var k = 0; k < keys.Length; k++)
         {
             if (k > 0) x = Write(e, x + TextGap * h * 0.5f, mid, "+", TextSize * h, colour, draw) + TextGap * h * 0.5f;
+            if (pad && PadHints.Glyph(e, keys[k], x, mid, cap * 1.3f, draw) is > 0 and var glyph)
+            {
+                x += glyph;
+                continue;
+            }
             var label = keys[k].ToUpperInvariant();
             var letters = e.Draw.MeasureText(label, CapLetters * h);
             var width = Math.Max(cap, letters.Width + 2 * CapPad * h);
