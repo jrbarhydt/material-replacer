@@ -612,4 +612,7 @@ public sealed class ServerSettings
 
     [Comment("Players may also replace the world's own blocks and ground, such as ruins and the soil under a base, inside a base. They cost the same; ruins give nothing back, and ground gives back what digging it would. Creative mode can always.")]
     public bool ReplaceWorldBlocks { get; set; } = true;
+
+    [Comment("Players may also take materials from the magic chests of their other bases, after their bag and the base they're in: a replace takes the new material from them. What a replace gives back still goes to the bag and the base it's in. Only bases they may build in count.")]
+    public bool OtherBases { get; set; } = true;
 }

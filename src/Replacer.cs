@@ -229,14 +229,41 @@ internal sealed class Replacer(BlockCatalog blocks, BuildSelection selection, Fu
 
     /// <summary>The Magic chests the player may pay from and fill: those of the base at <paramref name="at"/>, when the
     /// player may open its inventories and no zone keeps them from the chest. Empty outside a base.</summary>
-    private static List<EntityId> ChestsFor(EntityId player, WorldPosition at, bool deposit)
+    private List<EntityId> ChestsFor(EntityId player, WorldPosition at, bool deposit)
     {
-        if (Bases.At(at)?.Id is not { IsNone: false } id) return [];
+        var here = Bases.At(at)?.Id is { IsNone: false } found ? found : (BaseId?)null;
+        // Paying, when the world allows it: the player's other bases' magic chests after this base's.
+        var others = !deposit && limits().OtherBases ? OtherBasesChests(player, here) : [];
+        if (here is not { } id) return others;
         if (Players.Find(player) is { PermissionsKnown: true } p && !p.Can(PlayerPermissions.AccessInventories)) return [];
         return Bases.Storage(id, deposit)
             .Where(chest => World.Position(chest) is not { } where || !Gameplay.IsDenied(player, where, GameplayActions.Interact, out _))
+            .Concat(others)
             .ToList();
     }
+
+    /// <summary>
+    /// The magic chests of the player's other bases, to take materials from after their bag and the base they're in:
+    /// those of every base but <paramref name="except"/> the player may build in, when they may open inventories, and
+    /// that no zone keeps them from. Kiln reads a far base's chests too (checked at 5.4 km). Server, tick thread.
+    /// </summary>
+    public static List<EntityId> OtherBasesChests(EntityId player, BaseId? except)
+    {
+        var chests = new List<EntityId>();
+        if (!Bases.Available) return chests;
+        var who = Players.Find(player);
+        if (who is { PermissionsKnown: true } && !who.Can(PlayerPermissions.AccessInventories)) return chests;
+        foreach (var b in Bases.All)
+        {
+            if (except is { } x && b.Id.Equals(x)) continue;
+            if (Bases.MayBuildAvailable && who is not null && !Bases.MayBuild(who, b).Allowed) continue;
+            foreach (var chest in Bases.Storage(b.Id))
+                if (World.Position(chest) is not { } where || !Gameplay.IsDenied(player, where, GameplayActions.Interact, out _))
+                    chests.Add(chest);
+        }
+        return chests;
+    }
+
 
     /// <summary>The cells a replace takes (<see cref="Mask"/>), and which of them are the world's own (<see cref="World"/>:
     /// paid for, giving back what digging them would: nothing for a ruin's block).
