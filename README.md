@@ -4,13 +4,15 @@ An Enshrouded mod for [Kiln](https://github.com/frostdev-ops/kiln). Change the m
 
 In build mode, pick a shape and a material as usual, put the blueprint over blocks of another material and press **Shift+F**. They become the material you have selected. With a shape from the terrain row, they become the terrain material you have selected: turn farm soil into fertilised soil without digging it up, or a wall into soil. Hints for the keys show in a small panel above the game's own build hints.
 
-| Key | What it does |
-|---|---|
-| Shift+F | Replace with your selected material |
-| Ctrl+M | Switch between Replace Material and Replace All |
-| Ctrl+Z | Undo your last replace |
-| Ctrl+L | The list of restricted materials, such as lava and bedrock (creative mode, if the world allows it) |
-| F | Aimed at a restricted material: pick it. On anything else, the game's own Sample Material |
+| Key | Controller | What it does |
+|---|---|---|
+| Shift+F | RT+R3 | Replace with your selected material |
+| Ctrl+M | | Switch between Replace Material and Replace All |
+| Ctrl+Z | RT+L3 | Undo your last replace |
+| Ctrl+L | | The list of restricted materials, such as lava and bedrock (creative mode, if the world allows it) |
+| F | | Aimed at a restricted material: pick it. On anything else, the game's own Sample Material |
+
+On a controller, hold RT and press a stick in: the right one (R3) replaces, the left one (L3) undoes. The hints show the controller's buttons once you use it. Needs Kiln 0.2.0-dev.33.1 or later.
 
 - **Replace Material** (the default): changes every block and all terrain inside the blueprint preview, the ghost shape the game shows before you build. For stairs, roofs, ramps and walls with a door or window, it covers the whole box around the shape.
 - **Replace All**: changes the block or terrain you're aiming at and everything connected to it of the same material, such as a whole wall, floor or soil plot. It stops at the edge of that base, so it never spreads into someone else's.
