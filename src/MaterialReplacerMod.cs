@@ -385,6 +385,64 @@ public sealed class MaterialReplacerMod : Mod
     private static readonly Color PanelFill = new(8, 12, 22, 165);
     private static readonly Color PanelEdge = new(255, 255, 255, 45);
 
+    // The panel is a Kiln HUD panel ("hints"): Kiln keeps its box where the player puts it with Kiln's HUD editor, and
+    // fits it to a small screen. By default the box is where the panel always was. It's registered on the first frame,
+    // with room for its most lines and its widest, and the lines grow up from its bottom. While the HUD editor is open the
+    // panel shows a sample of its lines in the box. Until Kiln has measured the box, and where Kiln has no HUD panels,
+    // the panel is drawn at its old place.
+    private HudPanel? _hintPanel;
+    private UiRect _hintBox;    // the box last logged
+    private bool _arranging;    // the HUD editor was open last frame
+
+    /// <summary>Registers the panel once, with room for <paramref name="widest"/> (in pixels at unit
+    /// <paramref name="u"/>) and <paramref name="mostLines"/>.</summary>
+    private void RegisterHints(RenderFrameEvent e, Func<float, float> widest, int mostLines, string title, float offsetX, float pivotX)
+    {
+        if (_hintPanel is not null || !Hud.Available || e.Height <= 0) return;
+        var width = widest(e.Height) / e.Height + 2 * PanelPad;
+        var height = 2 * PanelPad + mostLines * RowStep;
+        _hintPanel = Hud.Panel("hints", new HudPanelOptions
+        {
+            Title = title, Units = HudPanelUnits.Canvas1080, Anchor = HudAnchor.BottomCenter,
+            PivotX = pivotX, PivotY = 1, OffsetX = offsetX * 1080, OffsetY = -PanelBottom * 1080,
+            Width = width * 1080, Height = height * 1080, PlayHudOnly = true,
+        });
+        Log.Info($"hints: HUD panel \"{title}\" registered, {width * 1080:0} x {height * 1080:0} (1080p units)");
+    }
+
+    /// <summary>Kiln's HUD editor is open: the panel shows a sample of its lines, whatever the player is doing.</summary>
+    private bool HintsArranging()
+    {
+        var now = _hintPanel is { IsArranging: true };
+        if (now != _arranging)
+        {
+            _arranging = now;
+            Log.Info(now ? "hints: the HUD editor is open, the panel shows a sample" : "hints: the HUD editor closed");
+        }
+        return now;
+    }
+
+    /// <summary>The panel's unit (a screen height at the default size) and where its box is, from Kiln once measured.</summary>
+    private (float Unit, UiRect? Box) HintBox(RenderFrameEvent e)
+    {
+        if (_hintPanel is not { } panel) return (e.Height, null);
+        panel.Visible = true;
+        if (panel.Scale <= 0 || panel.Rect.Width <= 0) return (e.Height, null);
+        var box = panel.Rect;
+        if (!box.Equals(_hintBox))
+        {
+            _hintBox = box;
+            Log.Info($"hints: Kiln's box at {box.X:0},{box.Y:0}, {box.Width:0} x {box.Height:0} px, scale {panel.Scale:0.###}, shown {panel.IsVisible}");
+        }
+        return (1080 * panel.Scale, box);
+    }
+
+    /// <summary>Nothing to show this frame: Kiln leaves no room for the panel.</summary>
+    private void HintsHidden()
+    {
+        if (_hintPanel is { } panel) panel.Visible = false;
+    }
+
     /// <summary>
     /// A panel, from the top: "[SHIFT] + [F]  Replace Material" (or Replace All), "[CTRL] + [M]  Replace Mode" and
     /// "[CTRL] + [Z]  Undo Replace". Replace is greyed while it would do nothing, and Undo while there's nothing to undo,
@@ -400,8 +458,15 @@ public sealed class MaterialReplacerMod : Mod
             _samplePressed = false;
             if (building && !e.MenuOpen && !e.Capturing) SampleRestricted();
         }
-        if (!building || _current is not { } current) return;
-        if (e.MenuOpen || e.Capturing) return;
+        RegisterHints(e, u => HintsWidth(e, u), 4, "Material Replacer keys", HintLeft - PanelPad, 0);
+        var arranging = HintsArranging();
+        if (!arranging && (!building || _current is null || e.MenuOpen || e.Capturing))
+        {
+            HintsHidden();
+            return;
+        }
+        // In the HUD editor, without a selection: the panel as it shows while building.
+        var current = _current ?? new Selection(true, 0, "", true, 0, false, false);
 
         var mode = Mode;
         var useful = mode == ReplaceMode.Shape
@@ -413,25 +478,44 @@ public sealed class MaterialReplacerMod : Mod
         if (current.RestrictedAllowed) lines.Add((_restrictedKey, "Ctrl+L", "Restricted Materials", true));
         lines.Add((_replaceKey, "Shift+F", current.Restricted ? $"{action}: {current.Name}" : action, useful));
         lines.RemoveAll(l => !PadHints.Shown(l.Key));
-        if (lines.Count == 0) return;
+        if (lines.Count == 0)
+        {
+            HintsHidden();
+            return;
+        }
 
         // Its width is the widest any of its lines can be, so it doesn't jump when the mode changes.
-        var widest = lines.Max(l => Line(e, 0, 0, l.Key, l.Fallback, l.Text, l.Bright, draw: false));
-        if (PadHints.Shown(_replaceKey))
+        float Widest(float u)
         {
-            widest = Math.Max(widest, Line(e, 0, 0, _replaceKey, "Shift+F", "Replace Material", true, draw: false));
-            widest = Math.Max(widest, Line(e, 0, 0, _replaceKey, "Shift+F", "Replace All", true, draw: false));
+            var w = lines.Max(l => Line(e, u, 0, 0, l.Key, l.Fallback, l.Text, l.Bright, draw: false));
+            if (PadHints.Shown(_replaceKey))
+            {
+                w = Math.Max(w, Line(e, u, 0, 0, _replaceKey, "Shift+F", "Replace Material", true, draw: false));
+                w = Math.Max(w, Line(e, u, 0, 0, _replaceKey, "Shift+F", "Replace All", true, draw: false));
+            }
+            return w;
         }
-        var h = e.Height;
-        var left = e.Width / 2f + HintLeft * h;
-        var bottom = h - PanelBottom * h;
+        var (h, box) = HintBox(e);
+        if (_hintPanel is { IsVisible: false } && box is not null && !arranging) return;
+        var widest = Widest(h);
+        var left = box is { } b ? b.X + PanelPad * h : e.Width / 2f + HintLeft * h;
+        var bottom = box is { } c ? c.Y + c.Height : e.Height - PanelBottom * h;
         var top = bottom - (2 * PanelPad + lines.Count * RowStep) * h;
         e.Draw.FillRect(left - PanelPad * h, top, left + widest + PanelPad * h, bottom, PanelFill, PanelRound * h);
         e.Draw.Rect(left - PanelPad * h, top, left + widest + PanelPad * h, bottom, PanelEdge, 1f, PanelRound * h);
-        var firstRow = PanelBottom + PanelPad + RowStep / 2;
         for (var i = 0; i < lines.Count; i++)
-            Line(e, left, firstRow + i * RowStep, lines[i].Key, lines[i].Fallback, lines[i].Text, lines[i].Bright, draw: true);
+            Line(e, h, left, bottom - (PanelPad + RowStep / 2 + i * RowStep) * h, lines[i].Key, lines[i].Fallback, lines[i].Text, lines[i].Bright, draw: true);
     }
+
+    /// <summary>Room for every line the panel can show, a restricted material's name after "Replace Material: " too, for its
+    /// box in Kiln's HUD layout.</summary>
+    private float HintsWidth(RenderFrameEvent e, float u) => new[]
+    {
+        Line(e, u, 0, 0, _undoKey, "Ctrl+Z", "Undo Replace", true, draw: false),
+        Line(e, u, 0, 0, _modeKey, "Ctrl+M", "Replace Mode", true, draw: false),
+        Line(e, u, 0, 0, _restrictedKey, "Ctrl+L", "Restricted Materials", true, draw: false),
+        Line(e, u, 0, 0, _replaceKey, "Shift+F", "Replace Material: Shroud Sediment Lava", true, draw: false),
+    }.Max();
 
     private HudScreen _loggedHud;   // render thread only
 
@@ -450,11 +534,9 @@ public sealed class MaterialReplacerMod : Mod
     /// One hint at <paramref name="left"/>: a cap per key of the chord with "+" between them, as the game writes
     /// "Z + SPACE", then the text. Returns its width; with <paramref name="draw"/> off it only measures.
     /// </summary>
-    private static float Line(RenderFrameEvent e, float left, float row, KeyBinding? binding, string fallback, string text, bool bright, bool draw)
+    private static float Line(RenderFrameEvent e, float h, float left, float mid, KeyBinding? binding, string fallback, string text, bool bright, bool draw)
     {
-        var h = e.Height;
         var x = left;
-        var mid = h - row * h;
         var cap = CapHeight * h;
         var colour = bright ? White : Grey;
 
@@ -462,7 +544,7 @@ public sealed class MaterialReplacerMod : Mod
         var (keys, pad) = PadHints.Keys(binding, fallback);
         for (var k = 0; k < keys.Length; k++)
         {
-            if (k > 0) x = Write(e, x + TextGap * h * 0.5f, mid, "+", TextSize * h, colour, draw) + TextGap * h * 0.5f;
+            if (k > 0) x = Write(e, h, x + TextGap * h * 0.5f, mid, "+", TextSize * h, colour, draw) + TextGap * h * 0.5f;
             if (pad && PadHints.Glyph(e, keys[k], x, mid, cap * 1.3f, draw) is > 0 and var glyph)
             {
                 x += glyph;
@@ -474,19 +556,19 @@ public sealed class MaterialReplacerMod : Mod
             if (draw)
             {
                 e.Draw.FillRect(x, mid - cap / 2, x + width, mid + cap / 2, colour, CapRound * h);
-                Write(e, x + (width - letters.Width) / 2, mid, label, CapLetters * h, CapInk, draw);
+                Write(e, h, x + (width - letters.Width) / 2, mid, label, CapLetters * h, CapInk, draw);
             }
             x += width;
         }
-        return Write(e, x + TextGap * h, mid, text, TextSize * h, colour, draw) - left;
+        return Write(e, h, x + TextGap * h, mid, text, TextSize * h, colour, draw) - left;
     }
 
     /// <summary>Heavier text, centred on <paramref name="mid"/>; returns where it ends.</summary>
-    private static float Write(RenderFrameEvent e, float x, float mid, string text, float size, Color colour, bool draw = true)
+    private static float Write(RenderFrameEvent e, float h, float x, float mid, string text, float size, Color colour, bool draw = true)
     {
         var measured = e.Draw.MeasureText(text, size);
         var top = mid - measured.Height / 2;
-        var bold = Math.Max(1f, Bold * e.Height);
+        var bold = Math.Max(1f, Bold * h);
         if (!draw) return x + measured.Width + bold;
         e.Draw.Text(x, top, text, colour, size, TextAlign.Left, TextStyle.Plain, false);
         e.Draw.Text(x + bold, top, text, colour, size, TextAlign.Left, TextStyle.Plain, false);
