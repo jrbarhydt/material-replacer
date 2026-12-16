@@ -18,7 +18,8 @@
       "notes": [
         "Controller support: hold RT and press the right stick (R3) to replace, or the left stick (L3) to undo.",
         "The hints show the controller's buttons after you use the controller, and the keyboard's after a key press. Lines without a controller button are hidden then.",
-        "You can give Replace Mode and Restricted Materials a controller button too, in the Kiln menu, Keys tab. Needs Kiln 0.2.0-dev.33.1 or later."
+        "You can give Replace Mode and Restricted Materials a controller button too, in the Kiln menu, Keys tab. Needs Kiln 0.2.0-dev.33.1 or later.",
+        "The key hints are a Kiln HUD panel: with Kiln 0.2.0-dev.33.7 or later, move, scale or hide them in Kiln's HUD editor."
       ]
     },
     {
