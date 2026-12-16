@@ -10,6 +10,7 @@ namespace MaterialReplacer;
 internal static class PadHints
 {
     private static volatile bool _pad;
+    private static long _padAt;         // the last controller press, Environment.TickCount64 (the listener's thread)
     private static KeyListener? _listener;
 
     /// <summary>A controller was used last.</summary>
@@ -21,11 +22,20 @@ internal static class PadHints
         {
             _listener = KeyInput.Listen(p =>
             {
-                if (p.Down && !p.Repeat && p.IsPad != _pad)
+                if (!p.Down || p.Repeat) return false;
+                var now = Environment.TickCount64;
+                if (p.IsPad) _padAt = now;
+                if (p.IsPad == _pad) return false;
+                // Closing a Kiln screen with the controller brings a keyboard or mouse press of its own: one that came
+                // while a screen had the input, or just after a controller press, isn't the player changing device.
+                var press = $"{p.Chord} (code 0x{p.VirtualKey:x}{(p.IsMouse ? ", mouse" : "")}{(p.Captured ? ", in a Kiln screen" : "")})";
+                if (!p.IsPad && (p.Captured || now - _padAt < 500))
                 {
-                    _pad = p.IsPad;
-                    log.Info($"hints: {(_pad ? "controller" : "keyboard and mouse")}");
+                    log.Info($"hints: {press} kept the controller's");
+                    return false;
                 }
+                _pad = p.IsPad;
+                log.Info($"hints: {(_pad ? "controller" : "keyboard and mouse")}, after {press}");
                 return false;
             }, KeyListenFlags.Pad | KeyListenFlags.Mouse);
             if (!_listener.Ok) log.Info($"hints: keyboard keys only ({_listener.Reason})");
