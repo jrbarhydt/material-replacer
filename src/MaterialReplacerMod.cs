@@ -458,7 +458,7 @@ public sealed class MaterialReplacerMod : Mod
             _samplePressed = false;
             if (building && !e.MenuOpen && !e.Capturing) SampleRestricted();
         }
-        RegisterHints(e, u => HintsWidth(e, u), 4, "Material Replacer keys", HintLeft - PanelPad, 0);
+        RegisterHints(e, u => HintsWidth(e, u), 3, "Material Replacer keys", HintLeft - PanelPad, 0);
         var arranging = HintsArranging();
         if (!arranging && (!building || _current is null || e.MenuOpen || e.Capturing))
         {
@@ -507,14 +507,14 @@ public sealed class MaterialReplacerMod : Mod
             Line(e, h, left, bottom - (PanelPad + RowStep / 2 + i * RowStep) * h, lines[i].Key, lines[i].Fallback, lines[i].Text, lines[i].Bright, draw: true);
     }
 
-    /// <summary>Room for every line the panel can show, a restricted material's name after "Replace Material: " too, for its
-    /// box in Kiln's HUD layout.</summary>
+    /// <summary>Room for the panel's usual three lines, for its box in Kiln's HUD layout. In creative mode the Restricted
+    /// Materials line, and a restricted material's name after "Replace Material: ", can reach past it.</summary>
     private float HintsWidth(RenderFrameEvent e, float u) => new[]
     {
         Line(e, u, 0, 0, _undoKey, "Ctrl+Z", "Undo Replace", true, draw: false),
         Line(e, u, 0, 0, _modeKey, "Ctrl+M", "Replace Mode", true, draw: false),
-        Line(e, u, 0, 0, _restrictedKey, "Ctrl+L", "Restricted Materials", true, draw: false),
-        Line(e, u, 0, 0, _replaceKey, "Shift+F", "Replace Material: Shroud Sediment Lava", true, draw: false),
+        Line(e, u, 0, 0, _replaceKey, "Shift+F", "Replace Material", true, draw: false),
+        Line(e, u, 0, 0, _replaceKey, "Shift+F", "Replace All", true, draw: false),
     }.Max();
 
     private HudScreen _loggedHud;   // render thread only
