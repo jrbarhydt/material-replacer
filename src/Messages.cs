@@ -19,22 +19,24 @@ public enum ReplaceMode : byte
 /// is how far Replace All spreads, in metres; the server holds it to the world's limit. <see cref="Diagonals"/>: Replace
 /// All also spreads to blocks that touch only at an edge or a corner, such as the steps of a roof or stairs.
 /// <see cref="UpToLimit"/>: when Replace All finds more blocks than the world allows, it replaces the nearest ones up to
-/// that limit instead of none.</summary>
+/// that limit instead of none. <see cref="ToChests"/>: the blocks it gives back go into the base's chests first.</summary>
 public sealed record ReplaceRequest(WorldPosition At, float NormalX, float NormalY, float NormalZ, byte From, ReplaceMode Mode, float Reach,
-    bool Diagonals, bool UpToLimit)
+    bool Diagonals, bool UpToLimit, bool ToChests)
     : INetMessage<ReplaceRequest>
 {
     public void Encode(NetWriter w) =>
-        w.Position(At).Single(NormalX).Single(NormalY).Single(NormalZ).Byte(From).Byte((byte)Mode).Single(Reach).Bool(Diagonals).Bool(UpToLimit);
+        w.Position(At).Single(NormalX).Single(NormalY).Single(NormalZ).Byte(From).Byte((byte)Mode).Single(Reach).Bool(Diagonals).Bool(UpToLimit)
+            .Bool(ToChests);
     public static ReplaceRequest Decode(ref NetReader r) =>
-        new(r.Position3(), r.Single(), r.Single(), r.Single(), r.Byte(), (ReplaceMode)r.Byte(), r.Single(), r.Bool(), r.Bool());
+        new(r.Position3(), r.Single(), r.Single(), r.Single(), r.Byte(), (ReplaceMode)r.Byte(), r.Single(), r.Bool(), r.Bool(), r.Bool());
 }
 
-/// <summary>Player to server: undo my last replace.</summary>
-public sealed record UndoRequest(byte Reserved) : INetMessage<UndoRequest>
+/// <summary>Player to server: undo my last replace; <see cref="ToChests"/>: the blocks it gives back go into the base's
+/// chests first.</summary>
+public sealed record UndoRequest(bool ToChests) : INetMessage<UndoRequest>
 {
-    public void Encode(NetWriter w) => w.Byte(Reserved);
-    public static UndoRequest Decode(ref NetReader r) => new(r.Byte());
+    public void Encode(NetWriter w) => w.Bool(ToChests);
+    public static UndoRequest Decode(ref NetReader r) => new(r.Bool());
 }
 
 /// <summary>Server to player: a line to show on screen.</summary>

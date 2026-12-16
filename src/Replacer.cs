@@ -111,10 +111,10 @@ internal sealed class Replacer(BlockCatalog blocks, BuildSelection selection, Fu
         log.Info($"player {player.Value}: aimed at material {m.From} {NameOf(m.From)}; cells {string.Join("; ", cells)}");
     }
 
-    public Task Undo(EntityId player)
+    public Task Undo(EntityId player, bool toChests)
     {
         log.Info($"player {player.Value}: undo");
-        return Once(player, () => UndoCore(player));
+        return Once(player, () => UndoCore(player, toChests));
     }
 
     /// <summary>One request at a time per player, so a held key can't pay twice for the same blocks.</summary>
@@ -212,7 +212,7 @@ internal sealed class Replacer(BlockCatalog blocks, BuildSelection selection, Fu
             tell(player, no, ToastKind.Warning);
             return;
         }
-        await Commit(player, p, to, toItem, creative);
+        await Commit(player, p, to, toItem, creative, m.ToChests);
     }
 
     // ---- Who may ----
@@ -547,7 +547,7 @@ internal sealed class Replacer(BlockCatalog blocks, BuildSelection selection, Fu
 
     /// <summary>Gives the old materials back (what digging them would give), pays, writes and remembers it for undo; on
     /// any failure every item goes back.</summary>
-    private async Task Commit(EntityId player, Picked p, byte to, ItemInfo? toItem, bool creative)
+    private async Task Commit(EntityId player, Picked p, byte to, ItemInfo? toItem, bool creative, bool toChests)
     {
         var (box, before, mask, world, at) = (p.Box, p.Before, p.Mask, p.World, p.Where);
         var clock = Stopwatch.StartNew();
@@ -577,7 +577,7 @@ internal sealed class Replacer(BlockCatalog blocks, BuildSelection selection, Fu
                 foreach (var (material, n) in price.Give)
                 {
                     if (blocks.ItemFor(material) is not { } oldItem) continue;
-                    var left = await ledger.Put(player, ChestsFor(player, at, deposit: true), oldItem.Id, n);
+                    var left = await ledger.Put(player, ChestsFor(player, at, deposit: true), oldItem.Id, n, toChests);
                     if (left > 0)
                     {
                         await ledger.Rollback();
@@ -627,7 +627,7 @@ internal sealed class Replacer(BlockCatalog blocks, BuildSelection selection, Fu
             settled = PriceOf(changed);
             foreach (var (material, n) in Less(price.Take, settled.Take))
                 if (blocks.ItemFor(material) is { } item)
-                    await ledger.Put(player, ChestsFor(player, at, deposit: true), item.Id, n, notify: false);
+                    await ledger.Put(player, ChestsFor(player, at, deposit: true), item.Id, n, toChests, notify: false);
             foreach (var (material, n) in Less(price.Give, settled.Give))
                 if (blocks.ItemFor(material) is { } item)
                     await ledger.Take(player, ChestsFor(player, at, deposit: false), item.Id, n);
@@ -658,7 +658,7 @@ internal sealed class Replacer(BlockCatalog blocks, BuildSelection selection, Fu
 
     // ---- Undo ----
 
-    private async Task UndoCore(EntityId player)
+    private async Task UndoCore(EntityId player, bool toChests)
     {
         if (!_done.TryGetValue(player, out var list) || list.Count == 0)
         {
@@ -702,7 +702,7 @@ internal sealed class Replacer(BlockCatalog blocks, BuildSelection selection, Fu
                 foreach (var (material, n) in price.Take)
                 {
                     if (blocks.ItemFor(material) is not { } toItem) continue;
-                    if (await ledger.Put(player, ChestsFor(player, last.At, deposit: true), toItem.Id, n) > 0)
+                    if (await ledger.Put(player, ChestsFor(player, last.At, deposit: true), toItem.Id, n, toChests) > 0)
                     {
                         await ledger.Rollback();
                         tell(player, $"Make room for {n} {NameOf(material)} first, in your bag or the base's chests.", ToastKind.Warning);
@@ -737,7 +737,7 @@ internal sealed class Replacer(BlockCatalog blocks, BuildSelection selection, Fu
                 var back = PriceOf(restored);
                 foreach (var (material, n) in Less(price.Give, back.Give))
                     if (blocks.ItemFor(material) is { } oldItem)
-                        await ledger.Put(player, ChestsFor(player, last.At, deposit: true), oldItem.Id, n, notify: false);
+                        await ledger.Put(player, ChestsFor(player, last.At, deposit: true), oldItem.Id, n, toChests, notify: false);
                 foreach (var (material, n) in Less(price.Take, back.Take))
                     if (blocks.ItemFor(material) is { } toItem)
                         await ledger.Take(player, ChestsFor(player, last.At, deposit: false), toItem.Id, n);

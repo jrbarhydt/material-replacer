@@ -53,9 +53,9 @@ public sealed class MaterialReplacerMod : Mod
         _ = LoadMaterials();
 
         // Raise the version when a message changes.
-        _channel = Network.Channel(ChannelName, "11")
+        _channel = Network.Channel(ChannelName, "12")
             .Register<ReplaceRequest>((m, ctx) => _ = _replacer.Replace(ctx.Player, m), NetDirection.ToServer)
-            .Register<UndoRequest>((m, ctx) => _ = _replacer.Undo(ctx.Player), NetDirection.ToServer)
+            .Register<UndoRequest>((m, ctx) => _ = _replacer.Undo(ctx.Player, m.ToChests), NetDirection.ToServer)
             .Register<Notice>((m, _) => Hud.Toast(m.Text, (ToastKind)m.Kind), NetDirection.ToClient)
             .Register<Selection>((m, _) => _current = m, NetDirection.ToClient)
             .Register<PickMaterial>((m, ctx) => Context.Scheduler.Post(() => Choose(ctx.Player, m.Material)), NetDirection.ToServer);
@@ -192,7 +192,7 @@ public sealed class MaterialReplacerMod : Mod
         Log.Info(mode == ReplaceMode.Connected
             ? $"replace pressed: Replace All, reach {Reach:0.#} m, diagonals {(diagonals ? "on" : "off")}, up to the limit {(upToLimit ? "on" : "off")}"
             : "replace pressed: Replace Material");
-        Send(new ReplaceRequest(at, normal.Item1, normal.Item2, normal.Item3, material, mode, Reach, diagonals, upToLimit));
+        Send(new ReplaceRequest(at, normal.Item1, normal.Item2, normal.Item3, material, mode, Reach, diagonals, upToLimit, ToChests));
     }
 
     /// <summary>Moves to the next mode that's switched on; the hint's label shows which. Saving a config is for the tick thread.</summary>
@@ -205,7 +205,9 @@ public sealed class MaterialReplacerMod : Mod
         Context.Scheduler.Post(settings.Save);
     }
 
-    private void Undo() => Send(new UndoRequest(0));
+    private void Undo() => Send(new UndoRequest(ToChests));
+
+    private bool ToChests => _settings?.Value.GiveBackToChests == true;
 
     /// <summary>Build mode: the hammer's own screen, which Tab opens. Not the hammer just held, chat, menus or the material catalog.</summary>
     private static bool BuildingScreen(HudScreen hud) => hud is HudScreen.BlueprintMultiTool;
@@ -596,6 +598,9 @@ public sealed class Settings
 
     [Comment("When Replace All finds more blocks than the world allows in one go, it replaces the nearest ones up to that limit instead of none. Replace All again for the rest.")]
     public bool ReplaceUpToLimit { get; set; } = true;
+
+    [Comment("The blocks a replace or an undo gives back go into the base's magic chests first (one that holds them already, as the game's own deposit does), and into your bag only when the chests are full. Off: your bag first.")]
+    public bool GiveBackToChests { get; set; }
 }
 
 /// <summary>The world's limits (kiln/config/material-replacer-server.json), set by whoever runs the world.</summary>

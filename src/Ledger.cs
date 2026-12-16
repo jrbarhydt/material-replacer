@@ -42,17 +42,20 @@ internal sealed class Ledger(Logger log)
         return 0;
     }
 
-    /// <summary>Puts <paramref name="count"/> of an item into the player's bag, then into <paramref name="chests"/>.
-    /// Returns how many didn't fit anywhere (those weren't given).</summary>
-    public async Task<int> Put(EntityId player, IReadOnlyList<EntityId> chests, ItemId item, int count, bool notify = true)
+    /// <summary>Puts <paramref name="count"/> of an item into the player's bag, then into <paramref name="chests"/>; with
+    /// <paramref name="chestsFirst"/>, into the chests first (those that hold the item already, as the game's own deposit
+    /// fills them), the bag last. Returns how many didn't fit anywhere (those weren't given).</summary>
+    public async Task<int> Put(EntityId player, IReadOnlyList<EntityId> chests, ItemId item, int count, bool chestsFirst, bool notify = true)
     {
         if (count <= 0) return 0;
         var left = count;
-        foreach (var owner in chests.Prepend(player))
+        var order = chestsFirst ? chests.OrderBy(c => Held(c, item) > 0 ? 0 : 1).Append(player) : chests.Prepend(player);
+        foreach (var owner in order)
         {
             if (left == 0) break;
             var r = await Items.Give(owner, item, left, null, owner == player && notify ? GiveOptions.Notify : GiveOptions.None);
             if (r.Done <= 0) continue;
+            if (chestsFirst) log.Info($"gave {r.Done} x {item} to {(owner == player ? "the bag" : $"chest {owner.Value}")}");
             _moves.Add((owner, item, r.Done, true));
             left -= r.Done;
         }
