@@ -84,6 +84,10 @@ public sealed class MaterialReplacerMod : Mod
                 key.OnGameScreens = true;
                 key.Enabled = false;
             }
+            // On the controller, with RT held as for the game's own build combinations: Replace on R3 (the right stick
+            // pressed) and Undo on L3, which the game leaves free in build mode.
+            PadHints.GiveDefault(Log, Context.DataDirectory, _replaceKey, "Pad:RT+RS");
+            PadHints.GiveDefault(Log, Context.DataDirectory, _undoKey, "Pad:RT+LS");
             Events.On<RenderFrameEvent>(DrawHint);
             PadHints.Start(Log);
             _recent = LoadRecent();
@@ -408,11 +412,16 @@ public sealed class MaterialReplacerMod : Mod
         if (Modes.Length > 1) lines.Add((_modeKey, "Ctrl+M", "Replace Mode", true));
         if (current.RestrictedAllowed) lines.Add((_restrictedKey, "Ctrl+L", "Restricted Materials", true));
         lines.Add((_replaceKey, "Shift+F", current.Restricted ? $"{action}: {current.Name}" : action, useful));
+        lines.RemoveAll(l => !PadHints.Shown(l.Key));
+        if (lines.Count == 0) return;
 
         // Its width is the widest any of its lines can be, so it doesn't jump when the mode changes.
         var widest = lines.Max(l => Line(e, 0, 0, l.Key, l.Fallback, l.Text, l.Bright, draw: false));
-        widest = Math.Max(widest, Line(e, 0, 0, _replaceKey, "Shift+F", "Replace Material", true, draw: false));
-        widest = Math.Max(widest, Line(e, 0, 0, _replaceKey, "Shift+F", "Replace All", true, draw: false));
+        if (PadHints.Shown(_replaceKey))
+        {
+            widest = Math.Max(widest, Line(e, 0, 0, _replaceKey, "Shift+F", "Replace Material", true, draw: false));
+            widest = Math.Max(widest, Line(e, 0, 0, _replaceKey, "Shift+F", "Replace All", true, draw: false));
+        }
         var h = e.Height;
         var left = e.Width / 2f + HintLeft * h;
         var bottom = h - PanelBottom * h;

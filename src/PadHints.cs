@@ -37,6 +37,40 @@ internal static class PadHints
     /// The keys a hint shows for a binding, one per cap: its controller button while a controller is in use and it has
     /// one ("RT", "LB"), else its keyboard key ("Shift", "F").
     /// </summary>
+    /// <summary>A hint line shows with the keyboard, and with a controller only when its action has a button there.</summary>
+    public static bool Shown(KeyBinding? binding) => !_pad || binding is { PadKey.IsNone: false };
+
+    /// <summary>
+    /// A controller button beside the binding's keyboard key, once: the file in the mod's data folder lists the bindings
+    /// already given one. A button the player set stays, and after that their choice on the Keys page stands, unbinding
+    /// included. (Kiln registers a binding with one default key, so Reset there leaves the controller column empty.)
+    /// </summary>
+    public static void GiveDefault(Logger log, string dataDir, KeyBinding? binding, string pad)
+    {
+        if (binding is null) return;
+        try
+        {
+            var file = Path.Combine(dataDir, "pad-keys-given.txt");
+            if (File.Exists(file) && File.ReadAllLines(file).Contains(binding.Id))
+            {
+                log.Info($"keys: {binding.Id}: {binding.KeyboardKey} and {binding.PadKey}");
+                return;
+            }
+            if (binding.PadKey.IsNone)
+            {
+                var ok = KeyBindings.Rebind(binding.Id, pad);
+                log.Info($"keys: {binding.Id}: controller button {pad} {(ok ? "given" : "refused")}; now {binding.KeyboardKey} and {binding.PadKey}");
+            }
+            else log.Info($"keys: {binding.Id}: the player's controller button {binding.PadKey} stays");
+            Directory.CreateDirectory(dataDir);
+            File.AppendAllLines(file, [binding.Id]);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            log.Info($"keys: {binding.Id}: no controller button ({e.GetType().Name}: {e.Message})");
+        }
+    }
+
     public static (string[] Keys, bool IsPad) Keys(KeyBinding? binding, string fallback)
     {
         if (_pad && binding is { PadKey.IsNone: false } b) return (Split(b.PadKey.ToString()), true);
