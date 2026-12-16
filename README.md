@@ -35,12 +35,13 @@ In the Kiln menu (Insert), or in `material-replacer-client.json` in Kiln's confi
 - How far Replace All spreads (12 m to start with).
 - Whether Replace All also takes blocks that touch only at an edge or a corner, such as the steps of a roof or stairs (on). Turn it off if it spreads into pieces you meant to keep apart.
 - Whether Replace All, when it finds more blocks than the world allows at once, replaces the nearest ones up to that limit (on). Replace All again for the rest. Off, it replaces none.
+- Whether the blocks a replace or an undo gives back go into the base's Magic chests first, and into your bag only when they're full (off).
 
-Whoever runs the world sets its limits in `material-replacer-server.json`, in the same folder: the farthest reach (40 m, also the most it can be), the most blocks one replace may change (50,000), whether players may replace the world's own blocks and ground, such as ruins (on), and whether players in creative mode may use restricted materials (off).
+Whoever runs the world sets its limits in `material-replacer-server.json`, in the same folder: the farthest reach (40 m, also the most it can be), the most blocks one replace may change (50,000), whether players may replace the world's own blocks and ground, such as ruins (on), whether players in creative mode may use restricted materials (off), and whether players may also pay from the Magic chests of their other bases, the ones they may build in (on).
 
 ## Cost
 
-It works like building by hand. Each block you replace costs one block of the new material, taken from your bag first and then the base's Magic chests. You get the old block back. Terrain costs what the game charges for it, one terrain block for every 16 half-metre cells (a 2 m cube costs 4), and gives back what digging it would. Undo trades the blocks back too.
+It works like building by hand. Each block you replace costs one block of the new material, taken from your bag first, then the base's Magic chests, then your other bases' Magic chests. You get the old block back. Terrain costs what the game charges for it, one terrain block for every 16 half-metre cells (a 2 m cube costs 4), and gives back what digging it would. Undo trades the blocks back too.
 
 The world's own blocks and ground can be replaced too, but only inside a base, unless the world turns that off. They cost the same. You get nothing back for ruins, and for the world's ground what digging it gives (a quarter of what it gives for terrain you placed). Terrain you laid where there was ground counts as the world's.
 

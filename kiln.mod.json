@@ -1,7 +1,7 @@
 {
   "id": "material-replacer",
   "name": "Material Replacer",
-  "version": "0.4.1",
+  "version": "0.5.0",
   "description": "Replace the material of blocks and terrain you've already built. In build mode, press Shift+F to turn what's inside the blueprint into the material you have selected, a terrain material with a shape from the terrain row (Ctrl+M: everything connected to what you aim at). Costs what building it by hand would and gives the old material back, or is free in creative mode.",
   "license": "MIT",
   "apiVersion": "0.2.62",
@@ -12,6 +12,14 @@
     "repository": "jrbarhydt/material-replacer"
   },
   "changelog": [
+    {
+      "version": "0.5.0",
+      "date": "2026-12-16",
+      "notes": [
+        "Replacing also takes blocks from the Magic chests of your other bases, after your bag and the base you're in. Only bases you may build in count. Whoever runs the world can turn it off (Other Bases).",
+        "New setting, Give Back To Chests (off to start with): the old blocks a replace gives back, and the blocks an undo returns, go into the base's Magic chests first, and into your bag only when they're full."
+      ]
+    },
     {
       "version": "0.4.1",
       "date": "2026-12-15",
