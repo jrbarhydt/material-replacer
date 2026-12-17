@@ -138,7 +138,7 @@ internal sealed class Replacer(BlockCatalog blocks, BuildSelection selection, Fu
     /// </summary>
     public (CellPos Lo, CellPos Hi, string How)? Preview(BuildSelection.Current current)
     {
-        if (Shapes.SizeOf(current.Shape) is not { } size || current.Cursor == 0) return null;
+        if (Shapes.SizeOf(current.ShapeItem, current.Shape, log) is not var (size, from) || current.Cursor == 0) return null;
         if (!World.TryRead<Ecs.CurrentTransform>(new EntityId(current.Cursor), "CurrentTransform", out var t)) return null;
 
         var p = t.transform.position;
@@ -159,7 +159,7 @@ internal sealed class Replacer(BlockCatalog blocks, BuildSelection selection, Fu
         // A cell counts when its middle is inside: half a cell in from each side.
         var lo = Build.CellOf(new WorldPosition(corner.X + min.X + 0.25, corner.Y + min.Y + 0.25, corner.Z + min.Z + 0.25));
         var hi = Build.CellOf(new WorldPosition(corner.X + max.X - 0.25, corner.Y + max.Y - 0.25, corner.Z + max.Z - 0.25));
-        var how = $"{current.Shape} {size.X:0.#} x {size.Y:0.#} x {size.Z:0.#} m at ({corner.X:0.00}, {corner.Y:0.00}, {corner.Z:0.00}) " +
+        var how = $"{current.Shape} {size.X:0.#} x {size.Y:0.#} x {size.Z:0.#} m (size from {from}) at ({corner.X:0.00}, {corner.Y:0.00}, {corner.Z:0.00}) " +
                   $"turned {Yaw(rotation):0}°, cells {lo} to {hi}";
         return (lo, hi, how);
     }

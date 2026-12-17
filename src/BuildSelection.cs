@@ -17,7 +17,7 @@ internal sealed class BuildSelection(BlockCatalog blocks, Func<EntityId, bool> r
     /// the shape, which other players see too), whether the material is a restricted one they picked, and whether they
     /// may pick one.</summary>
     public readonly record struct Current(bool Building, byte Material, string? Shape = null, uint Cursor = 0, bool Restricted = false,
-        bool RestrictedAllowed = false);
+        bool RestrictedAllowed = false, uint ShapeItem = 0);
 
     /// <summary>The build menu's materials, as items: walls and floors, roofs, terrain.</summary>
     private readonly record struct Menu(uint Wall, uint Roof, uint Terrain);
@@ -89,7 +89,7 @@ internal sealed class BuildSelection(BlockCatalog blocks, Func<EntityId, bool> r
                       $"materials {(hasSlots ? $"wall {wallItem:x8} roof {roofItem:x8} terrain {Describe(terrainItem)} overgrowth {Describe(overgrowthItem)}" : "unreadable")} -> " +
                       $"{(building ? "building" : "not building")} with {blocks.NameOf(material)}");
         return new Current(building, material, shapeName,
-            hasCursor ? cursor.cursorEntityId.id : 0, restricted, allowed);
+            hasCursor ? cursor.cursorEntityId.id : 0, restricted, allowed, shape);
     }
 
     /// <summary>An item id for the log: the id, the item's name and the voxel material it places.</summary>
