@@ -328,6 +328,7 @@ internal sealed class Replacer(BlockCatalog blocks, BuildSelection selection, Fu
         }
         log.Info($"player {player.Value}: blueprint takes {count} blocks ({world.Count(w => w)} the world's own); " +
                  $"left alone: {ruins} the world's own, {unsure} unknown");
+        LogMap(player, box, to);
         if (count == 0)
         {
             tell(player,
@@ -337,6 +338,39 @@ internal sealed class Replacer(BlockCatalog blocks, BuildSelection selection, Fu
             return null;
         }
         return new Picked(box, before, mask, world, middle);
+    }
+
+    /// <summary>
+    /// For testing the shapes' boxes: the cells in and around the blueprint's box, 2 cells past it each way, a line per
+    /// layer from the bottom up, rows from low z to high, x left to right. In the box: # a block it takes, = one already
+    /// the selected material, - empty. Outside: o a block, . empty. Read with the box, so nothing waits in between.
+    /// </summary>
+    private void LogMap(EntityId player, CellBox box, byte to)
+    {
+        const int m = 2;
+        var around = new CellBox(box.X - m, box.Y - m, box.Z - m, box.SizeX + 2 * m, box.SizeY + 2 * m, box.SizeZ + 2 * m);
+        if (!Build.TryRead(around, out var cells))
+        {
+            log.Info($"player {player.Value}: map: the cells around {box} can't be read");
+            return;
+        }
+        log.Info($"player {player.Value}: map of {around} around the box {box} (# takes, = already it, - empty in the box; o block, . empty outside)");
+        var line = new System.Text.StringBuilder();
+        for (var y = 0; y < around.SizeY; y++)
+        {
+            line.Clear().Append($"y {around.Y + y}:");
+            for (var z = 0; z < around.SizeZ; z++)
+            {
+                line.Append(' ');
+                for (var x = 0; x < around.SizeX; x++)
+                {
+                    var v = cells[around.Index(x, y, z)];
+                    var inside = box.Contains(new CellPos(around.X + x, around.Y + y, around.Z + z));
+                    line.Append(!Solid(v) ? inside ? '-' : '.' : !inside ? 'o' : v.Material == to ? '=' : '#');
+                }
+            }
+            log.Info($"player {player.Value}: map {line}");
+        }
     }
 
     /// <summary>Replace All: the aimed block or terrain and everything of its material touching it, within the reach, in
