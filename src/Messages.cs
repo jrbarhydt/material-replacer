@@ -49,14 +49,16 @@ public sealed record Notice(string Text, byte Kind) : INetMessage<Notice>
 /// <summary>Server to player, when it changes: whether they're in build mode, the block material selected there,
 /// whether the blueprint preview holds blocks Replace Material would change, how many replaces they can undo, whether
 /// they may pick any material from the list (creative mode), also the restricted ones (when the world allows it), and
-/// whether the material is one they picked there.</summary>
+/// whether the material is one they picked there. The shape held: its kind, its item and the action bar slot it's in
+/// (<see cref="BuildSelection.NoSlot"/> when that can't be told).</summary>
 public sealed record Selection(bool Building, byte Material, string Name, bool PreviewHasBlocks, byte Undos, bool PickAllowed,
-    bool RestrictedAllowed, bool Picked) : INetMessage<Selection>
+    bool RestrictedAllowed, bool Picked, ShapeKind Kind, uint Shape, byte Slot) : INetMessage<Selection>
 {
     public void Encode(NetWriter w) =>
         w.Bool(Building).Byte(Material).String(Name).Bool(PreviewHasBlocks).Byte(Undos).Bool(PickAllowed)
-            .Bool(RestrictedAllowed).Bool(Picked);
-    public static Selection Decode(ref NetReader r) => new(r.Bool(), r.Byte(), r.String(120), r.Bool(), r.Byte(), r.Bool(), r.Bool(), r.Bool());
+            .Bool(RestrictedAllowed).Bool(Picked).Byte((byte)Kind).UInt32(Shape).Byte(Slot);
+    public static Selection Decode(ref NetReader r) => new(r.Bool(), r.Byte(), r.String(120), r.Bool(), r.Byte(), r.Bool(), r.Bool(), r.Bool(),
+        (ShapeKind)r.Byte(), r.UInt32(), r.Byte());
 }
 
 /// <summary>Player to server: build and replace with this material from now on, or with 0 go back to the build menu's.

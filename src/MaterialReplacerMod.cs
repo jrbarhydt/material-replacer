@@ -50,11 +50,14 @@ public sealed class MaterialReplacerMod : Mod
         var blocks = new BlockCatalog(Log);
         var limits = Config.Register<ServerSettings>(ConfigKind.Server);
         _selection = new BuildSelection(blocks, () => limits.Value.RestrictedMaterials, Log);
+        _selection.Picked += (player, entry, kind, hammer) => Tell(player,
+            $"{(hammer ? "You now build" : "Shift+F now replaces")} {KindName(kind)} with {entry.Name}. Pick a material in the build menu to go back.",
+            ToastKind.Info);
         _replacer = new Replacer(blocks, _selection, () => limits.Value, Tell, Context.Scheduler, Log);
         _ = LoadMaterials();
 
         // Raise the version when a message changes.
-        _channel = Network.Channel(ChannelName, "13")
+        _channel = Network.Channel(ChannelName, "14")
             .Register<ReplaceRequest>((m, ctx) => _ = _replacer.Replace(ctx.Player, m), NetDirection.ToServer)
             .Register<UndoRequest>((m, ctx) => _ = _replacer.Undo(ctx.Player, m.ToChests), NetDirection.ToServer)
             .Register<Notice>((m, _) => Hud.Toast(m.Text, (ToastKind)m.Kind), NetDirection.ToClient)
@@ -72,11 +75,11 @@ public sealed class MaterialReplacerMod : Mod
             _replaceKey = KeyBindings.Register("material-replacer.replace", "Shift+F", Replace, "Replace what you're aiming at with your building material");
             _modeKey = KeyBindings.Register("material-replacer.mode", "Ctrl+M", NextMode, "Switch between Replace Material and Replace All");
             _undoKey = KeyBindings.Register("material-replacer.undo", "Ctrl+Z", Undo, "Undo your last replace");
-            _restrictedKey = KeyBindings.Register("material-replacer.restricted", "Ctrl+L", () => _restrictedWindow?.Toggle(),
+            _restrictedKey = KeyBindings.Register("material-replacer.restricted", "Ctrl+L", ToggleList,
                 "Pick any material of the game to build and replace with (creative mode)");
             _restrictedWindow = Ui.Window("All Materials", DrawMaterials, new UiWindowOptions
             {
-                Width = 340, Height = 520, StartOpen = false, RememberPlacement = true, PlacementId = "restricted-materials",
+                Width = 480, Height = 760, StartOpen = false, RememberPlacement = true, PlacementId = "all-materials",
             });
             // Build mode is a game screen of its own, where Kiln holds back letter keys unless asked. UpdateKeys
             // switches the keys on only while building, so they never take a key from chat or the rest of the game.
@@ -132,13 +135,30 @@ public sealed class MaterialReplacerMod : Mod
         catch (Exception e) { Log.Warn($"the game's materials can't be read: {e.GetType().Name}: {e.Message}"); }
     }
 
-    /// <summary>A pick from the list (0: back to the build menu's material). The hint shows it.</summary>
+    /// <summary>A pick from the list or with F (0: back to the build menu's material). The hint shows it.</summary>
     private void Choose(EntityId player, PickMaterial m)
     {
-        if (_selection!.Choose(player, m.Material, m.Sampled, out var hammer) is { } no) Tell(player, no, ToastKind.Warning);
-        else if (m.Material != 0)
-            Tell(player, $"{(hammer ? "You now build and replace with" : "Shift+F now replaces with")} {_replacer!.NameOf(m.Material)}. " +
-                         "Pick a material in the build menu to go back.", ToastKind.Info);
+        if (_selection!.Choose(player, m.Material, m.Sampled) is { } no) Tell(player, no, ToastKind.Warning);
+    }
+
+    private static string KindName(ShapeKind kind) => kind switch
+    {
+        ShapeKind.Roofs => "roofs",
+        ShapeKind.Terrain => "terrain",
+        _ => "walls and floors",
+    };
+
+    /// <summary>Logged while testing: what the game (or this mod's <see cref="SelectInMenu"/>) sends when a shape or a
+    /// material is picked in the build menu.</summary>
+    [Subscribe]
+    private void OnClientAction(PlayerClientActionEvent e)
+    {
+        if (e.Name == "buildingStockCycleAction" && e.Payload.Length >= 20)
+            Log.Info($"player {e.Player.Entity.Value}: material action: terrain {Of(4)}, wall {Of(8)}, roof {Of(12)}, overgrowth {Of(16)}");
+        else if (e.Name == "createBuildingItemAction" && e.Payload.Length >= 12)
+            Log.Info($"player {e.Player.Entity.Value}: shape action: bar {e.Payload[4]}, {Of(8)}");
+
+        string Of(int at) => BitConverter.ToUInt32(e.Payload, at) is not 0 and var id ? Items.Get(new ItemId(id))?.Name ?? $"{id:x8}" : "none";
     }
 
     /// <summary>What the hammer placed while the player has a material from the list: how many of the cells round the
@@ -146,7 +166,7 @@ public sealed class MaterialReplacerMod : Mod
     [Subscribe]
     private void OnBuild(BuildEvent e)
     {
-        if (e.Kind != BuildKind.PlaceBlock || _selection is not { } selection || selection.PickOf(e.Player) is not (not 0 and var picked)) return;
+        if (e.Kind != BuildKind.PlaceBlock || _selection is not { } selection || selection.HammerOf(e.Player) is not (not 0 and var picked)) return;
         var found = new Dictionary<byte, int>();
         for (var x = -1; x <= 1; x++)
         for (var y = -1; y <= 1; y++)
@@ -177,7 +197,7 @@ public sealed class MaterialReplacerMod : Mod
             var now = _selection!.Read(player.Entity);
             var message = new Selection(now.Building, now.Material, now.Material == 0 ? "" : _replacer!.NameOf(now.Material),
                 now.Building && _replacer!.PreviewHasBlocks(now), (byte)Math.Min(255, _replacer!.UndoCount(player.Entity)),
-                now.PickAllowed, now.RestrictedAllowed, now.Picked);
+                now.PickAllowed, now.RestrictedAllowed, now.Picked, now.Kind, now.ShapeItem, now.Slot);
             if (_told.TryGetValue(player.Entity, out var had) && had == message) continue;
             if (_channel!.SendTo(player.Entity, message)) _told[player.Entity] = message;
         }
@@ -304,8 +324,21 @@ public sealed class MaterialReplacerMod : Mod
                  $"material {_current?.Name ?? "none"}");
     }
 
-    /// <summary>The list: the build menu's own material, then every material of the game, the ones no item places last,
-    /// with a search. A pick goes to the server and closes the list.</summary>
+    private int _tab;    // the list's open tab, render thread only
+    private volatile bool _tabToShape;   // the list was just opened: show the tab of the shape in hand
+    private static readonly string[] Tabs = ["Blocks", "Roofs", "Terrain"];
+    private static readonly string[] TabsRestricted = [.. Tabs, "Restricted"];
+
+    private void ToggleList()
+    {
+        if (_restrictedWindow is not { } window) return;
+        if (!window.Open) _tabToShape = true;
+        window.Toggle();
+    }
+
+    /// <summary>The list: a tab for each group of materials (it opens on the one for the shape in hand), and a search through
+    /// all of them. Only the rows scroll. A pick is for the kind of shape in hand; it goes to the server and closes the
+    /// list.</summary>
     private void DrawMaterials(UiDraw ui)
     {
         if (_current is not { PickAllowed: true } current)
@@ -318,31 +351,100 @@ public sealed class MaterialReplacerMod : Mod
             ui.TextDisabled("The game's materials aren't read yet.");
             return;
         }
-        ui.TextWrapped("Build and replace with any material. F picks the one you aim at." + (current.RestrictedAllowed
-            ? " Lava burns, shroud lava drains your shroud timer and bedrock can't be dug, as in the world."
-            : ""));
-        ui.InputText("Search", ref _search, 64);
-        if (ui.Selectable("The build menu's material", !current.Picked)) Pick(0);
-        var search = _search.Trim();
-        var all = MaterialList.List(catalog).Where(e => !e.Restricted || current.RestrictedAllowed).ToList();
-        var recent = _recent.Select(c => MaterialList.Get(catalog, (byte)c)).OfType<MaterialList.Entry>()
-            .Where(e => !e.Restricted || current.RestrictedAllowed);
-        Section("Recent", recent);
-        Section("Blocks", all.Where(e => !e.Restricted && e.Group == MaterialList.Group.Blocks));
-        Section("Roofs", all.Where(e => !e.Restricted && e.Group == MaterialList.Group.Roofs));
-        Section("Terrain", all.Where(e => !e.Restricted && e.Group == MaterialList.Group.Terrain));
-        Section("Restricted", all.Where(e => e.Restricted));
-
-        // A section that folds, with how many it holds. While searching, every section with a match opens.
-        void Section(string title, IEnumerable<MaterialList.Entry> entries)
+        if (_tabToShape)
         {
-            var shown = entries.Where(e => search.Length == 0 || e.Name.Contains(search, StringComparison.OrdinalIgnoreCase)).ToList();
-            if (shown.Count == 0) return;
-            if (search.Length > 0) ui.SetNextItemOpen(true);
-            if (!ui.CollapsingHeader($"{title} ({shown.Count})###{title}", defaultOpen: true)) return;
-            foreach (var e in shown)
-                if (ui.Selectable($"{e.Name}##{title}{e.Cell}", current.Picked && current.Material == e.Cell)) Pick(e.Cell);
+            _tabToShape = false;
+            _search = "";
+            _tab = current.Kind switch { ShapeKind.Roofs => 1, ShapeKind.Terrain => 2, _ => 0 };
         }
+        ui.Text($"For {KindName(current.Kind)}: {(current.Picked ? current.Name : "the build menu's material")}");
+        ui.TextDisabled("Search");
+        ui.SameLine();
+        ui.NextItemWidth(ui.Cursor.AvailWidth);
+        ui.InputText("##search", ref _search, 64);
+
+        var tabs = current.RestrictedAllowed ? TabsRestricted : Tabs;
+        if (_tab >= tabs.Length) _tab = 0;
+        var search = _search.Trim();
+        if (search.Length == 0) ui.TabStrip("groups", tabs, ref _tab);
+        bool InTab(MaterialList.Entry e) => _tab == 3 ? e.Restricted : !e.Restricted && (int)e.Group == _tab;
+
+        if (ui.BeginChild("rows"))
+        {
+            if (current.Picked && ui.Selectable("Back to the build menu's material")) Pick(0);
+            var all = MaterialList.List(catalog).Where(e => !e.Restricted || current.RestrictedAllowed);
+            if (search.Length > 0)
+            {
+                var found = all.Where(e => e.Name.Contains(search, StringComparison.OrdinalIgnoreCase)).ToList();
+                if (found.Count == 0) ui.TextDisabled("No material has that in its name.");
+                foreach (var e in found) Row(e, "found");
+            }
+            else
+            {
+                var recent = _recent.Select(c => MaterialList.Get(catalog, (byte)c)).OfType<MaterialList.Entry>().Where(InTab).ToList();
+                foreach (var e in recent) Row(e, "recent");
+                if (recent.Count > 0) ui.Separator("All");
+                foreach (var e in all.Where(InTab)) Row(e, "all");
+            }
+        }
+        ui.EndChild();
+
+        // A picture of the block, for those an item places, and the name.
+        void Row(MaterialList.Entry e, string list)
+        {
+            var size = 34 * ui.Scale;
+            if (ItemFor(catalog, e.Cell) is { } item)
+            {
+                ui.ItemIcon(item, size);
+                ui.SameLine();
+            }
+            using (ui.PushVar(UiStyleVar.SelectableTextAlign, 0, 0.5f))
+                if (ui.Selectable($"{e.Name}##{list}{e.Cell}", current.Picked && current.Material == e.Cell, 0, size)) Pick(e.Cell);
+        }
+    }
+
+    /// <summary>The item that places a material: one with a name players see, if there is one.</summary>
+    private static ItemId? ItemFor(VoxelMaterialCatalog catalog, byte cell)
+    {
+        if (catalog.Get(cell) is not { PlacingItems: { Count: > 0 } items }) return null;
+        foreach (var i in items)
+            if (Items.DisplayName(i) is not null) return i;
+        return items[0];
+    }
+
+    private BuildingInputRequest? _select;   // main thread and render thread: only its state is read
+
+    /// <summary>
+    /// Picks the material in the game's build menu too, as the player's own input, so the menu, the preview and the price
+    /// are the material's own. Kiln can do that for walls and terrain, not for roofs, and the menu takes a block only for
+    /// walls and a terrain material only for terrain shapes. The hammer builds with the pick either way. The input also
+    /// names the shape and its action bar slot: the ones in hand, so nothing changes there.
+    /// </summary>
+    private void SelectInMenu(byte cell)
+    {
+        if (_current is not { Slot: not BuildSelection.NoSlot, Shape: not 0 } now || _materials is not { } catalog
+            || MaterialList.Get(catalog, cell) is not { Restricted: false } e || ItemFor(catalog, cell) is not { } item) return;
+        if ((now.Kind, e.Group) is not ((ShapeKind.Walls, MaterialList.Group.Blocks) or (ShapeKind.Terrain, MaterialList.Group.Terrain))) return;
+        try
+        {
+            if (!BuildingInput.Available)
+            {
+                Log.Info("build menu not changed: Kiln's building input is off");
+                return;
+            }
+            var r = BuildingInput.Select(new ItemId(now.Shape), now.Slot, item);
+            Log.Info($"build menu: selecting {e.Name} ({item.Value:x8}) with shape {now.Shape:x8} in bar {now.Slot}: {(r.Ok ? "sent" : $"{r.Refusal}: {r.Reason}")}");
+            _select = r.Ok ? r.Request : null;
+        }
+        catch (KilnUnavailableException ex) { Log.Info($"build menu not changed: {ex.Message}"); }
+    }
+
+    /// <summary>Logs how the last <see cref="SelectInMenu"/> ended, once.</summary>
+    private void LogSelect()
+    {
+        if (_select is not { } request || request.State is BuildingInputState.Queued or BuildingInputState.Pressed) return;
+        Log.Info($"build menu: the selection ended {request.State}");
+        _select = null;
     }
 
     /// <summary>F in build mode: pick the material aimed at, as the game's own sample can't take every one. Each press is
@@ -364,7 +466,9 @@ public sealed class MaterialReplacerMod : Mod
                  $"{(catalog.Get(cell) is { PlacingItems: { Count: > 0 } items } ? string.Join(", ", items.Select(i => $"{i.Value:x8} \"{Items.DisplayName(i) ?? "no name"}\"")) : "nothing")}; " +
                  $"had {(current.Picked ? "picked " : "")}{current.Material} {current.Name}");
         if (!current.PickAllowed || e.Restricted && !current.RestrictedAllowed || current.Picked && current.Material == cell) return;
-        Pick(cell, sampled: true);
+        // Not one of the list's recent picks: the game's own F usually takes it, and then it's the build menu's.
+        if (e.Restricted) Pick(cell, sampled: true);
+        else Client.Post(() => Send(new PickMaterial(cell, true)));
     }
 
     private void Pick(byte material, bool sampled = false)
@@ -377,7 +481,11 @@ public sealed class MaterialReplacerMod : Mod
             _recent = recent;
             Client.Post(() => SaveRecent(recent));
         }
-        Client.Post(() => Send(new PickMaterial(material, sampled)));
+        Client.Post(() =>
+        {
+            Send(new PickMaterial(material, sampled));
+            if (material != 0 && !sampled) SelectInMenu(material);
+        });
     }
 
     private string RecentFile => Path.Combine(Context.DataDirectory, "recent-restricted.txt");
@@ -430,6 +538,7 @@ public sealed class MaterialReplacerMod : Mod
 
     private static readonly Color White = new(255, 255, 255, 255);
     private static readonly Color Grey = new(255, 255, 255, 115);
+    private static readonly Color Gold = new(255, 205, 110, 255);
     private static readonly Color CapInk = new(0, 4, 19, 255);
     private static readonly Color PanelFill = new(8, 12, 22, 165);
     private static readonly Color PanelEdge = new(255, 255, 255, 45);
@@ -500,6 +609,7 @@ public sealed class MaterialReplacerMod : Mod
     private void DrawHint(RenderFrameEvent e)
     {
         LogScreen(e.Screen.Hud);
+        LogSelect();
         // Without a material in the build menu there's still the list to pick from, in creative mode.
         var building = _current is { Building: true } c0 && (c0.Material != 0 || c0.PickAllowed) && e.Screen.InGame && BuildingScreen(e.Screen.Hud);
         UpdateKeys(building, e.Screen.Hud);
@@ -516,7 +626,7 @@ public sealed class MaterialReplacerMod : Mod
             return;
         }
         // In the HUD editor, without a selection: the panel as it shows while building.
-        var current = _current ?? new Selection(true, 0, "", true, 0, false, false, false);
+        var current = _current ?? new Selection(true, 0, "", true, 0, false, false, false, ShapeKind.Walls, 0, BuildSelection.NoSlot);
 
         var mode = Mode;
         var useful = mode == ReplaceMode.Shape
@@ -526,13 +636,16 @@ public sealed class MaterialReplacerMod : Mod
         var lines = new List<(KeyBinding? Key, string Fallback, string Text, bool Bright)> { (_undoKey, "Ctrl+Z", "Undo Replace", current.Undos > 0) };
         if (Modes.Length > 1) lines.Add((_modeKey, "Ctrl+M", "Replace Mode", true));
         if (current.PickAllowed) lines.Add((_restrictedKey, "Ctrl+L", "All Materials", true));
-        lines.Add((_replaceKey, "Shift+F", current.Picked ? $"{action}: {current.Name}" : action, useful));
+        lines.Add((_replaceKey, "Shift+F", action, useful));
         lines.RemoveAll(l => !PadHints.Shown(l.Key));
         if (lines.Count == 0)
         {
             HintsHidden();
             return;
         }
+
+        // A material picked from the list: the game's menu and preview may show another, so say what gets built.
+        var with = current.Picked ? $"Building with: {current.Name}" : null;
 
         // Its width is the widest any of its lines can be, so it doesn't jump when the mode changes.
         float Widest(float u)
@@ -543,6 +656,7 @@ public sealed class MaterialReplacerMod : Mod
                 w = Math.Max(w, Line(e, u, 0, 0, _replaceKey, "Shift+F", "Replace Material", true, draw: false));
                 w = Math.Max(w, Line(e, u, 0, 0, _replaceKey, "Shift+F", "Replace All", true, draw: false));
             }
+            if (with is not null) w = Math.Max(w, Write(e, u, 0, 0, with, TextSize * u, Gold, draw: false));
             return w;
         }
         var (h, box) = HintBox(e);
@@ -550,15 +664,16 @@ public sealed class MaterialReplacerMod : Mod
         var widest = Widest(h);
         var left = box is { } b ? b.X + PanelPad * h : e.Width / 2f + HintLeft * h;
         var bottom = box is { } c ? c.Y + c.Height : e.Height - PanelBottom * h;
-        var top = bottom - (2 * PanelPad + lines.Count * RowStep) * h;
+        var top = bottom - (2 * PanelPad + (lines.Count + (with is null ? 0 : 1)) * RowStep) * h;
         e.Draw.FillRect(left - PanelPad * h, top, left + widest + PanelPad * h, bottom, PanelFill, PanelRound * h);
         e.Draw.Rect(left - PanelPad * h, top, left + widest + PanelPad * h, bottom, PanelEdge, 1f, PanelRound * h);
         for (var i = 0; i < lines.Count; i++)
             Line(e, h, left, bottom - (PanelPad + RowStep / 2 + i * RowStep) * h, lines[i].Key, lines[i].Fallback, lines[i].Text, lines[i].Bright, draw: true);
+        if (with is not null) Write(e, h, left, bottom - (PanelPad + RowStep / 2 + lines.Count * RowStep) * h, with, TextSize * h, Gold);
     }
 
     /// <summary>Room for the panel's usual three lines, for its box in Kiln's HUD layout. In creative mode the All
-    /// Materials line, and a picked material's name after "Replace Material: ", can reach past it.</summary>
+    /// Materials line and the "Building with" line can reach past it.</summary>
     private float HintsWidth(RenderFrameEvent e, float u) => new[]
     {
         Line(e, u, 0, 0, _undoKey, "Ctrl+Z", "Undo Replace", true, draw: false),
