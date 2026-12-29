@@ -333,9 +333,9 @@ public sealed class MaterialReplacerMod : Mod
         window.Toggle();
     }
 
-    /// <summary>The list: a tab for each group of materials (it opens on the one for the shape in hand), with a section for each
-    /// biome that folds away, and a search through all of them. Only the rows scroll. A pick is for the kind of shape in hand; it goes to the server and closes the
-    /// list.</summary>
+    /// <summary>The list: a tab for each group of materials (it opens on the one for the shape in hand), with sections that
+    /// fold away, the recent picks first and then one for each biome, and a search through all of them. Only the rows scroll. A
+    /// pick is for the kind of shape in hand; it goes to the server and closes the list.</summary>
     private void DrawMaterials(UiDraw ui)
     {
         if (_current is not { PickAllowed: true } current)
@@ -379,8 +379,8 @@ public sealed class MaterialReplacerMod : Mod
             else
             {
                 var recent = _recent.Select(c => MaterialList.Get(catalog, (byte)c)).OfType<MaterialList.Entry>().Where(InTab).ToList();
-                foreach (var e in recent) Row(e, "recent");
-                if (recent.Count > 0) ui.Spacing();
+                if (recent.Count > 0 && ui.CollapsingHeader($"Recent ({recent.Count})##{tabs[_tab]}Recent", defaultOpen: true))
+                    foreach (var e in recent) Row(e, "recent");
                 var shown = all.Where(InTab).ToLookup(e => e.Biome);
                 foreach (var biome in MaterialList.Biomes)
                 {

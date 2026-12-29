@@ -22,7 +22,7 @@
 
   <ItemGroup>
     <!-- The Kiln parts the mod uses. They load from kiln\host at run time, so they are never copied into the mod. -->
-    <KilnRef Include="Blocks;Build;Client;Content;Game;Gameplay;Items;Network;Players;Rules;Ui;World" />
+    <KilnRef Include="Blocks;Build;Client;Content;Game;Gameplay;Items;Network;Players;Quests;Rules;Ui;World" />
     <!-- Pictures for the materials no item has one for (tools\make_material_icons.py paints them). -->
     <EmbeddedResource Include="art\*.png" LogicalName="%(Filename)%(Extension)" />
     <None Include="kiln.mod.json" CopyToOutputDirectory="PreserveNewest" />

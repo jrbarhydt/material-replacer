@@ -76,9 +76,9 @@ internal sealed class BuildSelection(BlockCatalog blocks, Func<bool> restrictedO
         if (now.Kind == ShapeKind.None) return "Take a building shape first.";
         if (sampled && !entry.Restricted)
         {
-            // To find out when the game shows "???" for a material: perhaps when the player never had its item.
-            var found = CreativeTools.Found(player);
-            log.Info($"player {player.Value}: F on {entry.Name}: its item is {(found is null ? "maybe" : catalog.Get(material)!.PlacingItems.Any(found.Contains) ? "one" : "NOT one")} the player has found");
+            // To find out when the game shows "???" for a material: perhaps while the player never picked its item up.
+            log.Info($"player {player.Value}: F on {entry.Name}: what the player knows of its item: " +
+                     string.Join(", ", catalog.Get(material)!.PlacingItems.Select(i => KnownOf(player, i))));
             if (!now.Picked || now.Material != material) state.Sample = new Sample(material, Environment.TickCount64 + SampleMs);
             return null;
         }
@@ -248,6 +248,15 @@ internal sealed class BuildSelection(BlockCatalog blocks, Func<bool> restrictedO
         }
         return new Current(building, material, shapeName,
             hasCursor ? cursor.cursorEntityId.id : 0, picked, allowed, restrictedAllowed, shape, kind);
+    }
+
+    /// <summary>For the log: the game's marks of an item for this player (picked up 1, used 2, inspected 4).</summary>
+    private static string KnownOf(EntityId player, ItemId item)
+    {
+        if (!Knowledge.Available) return "can't be read";
+        var marks = Knowledge.Get(player, item.Value)?.Value ?? 0;
+        return $"{item.Value:x8} {marks} ({((marks & 1) != 0 ? "" : "not ")}picked up, {((marks & 2) != 0 ? "" : "not ")}used, " +
+               $"{((marks & 4) != 0 ? "" : "not ")}inspected)";
     }
 
     /// <summary>An item for the log: its id, its name and the material it places.</summary>
