@@ -12,7 +12,7 @@ internal sealed class BlockCatalog(Logger log)
 
     public string NameOf(byte material) =>
         ItemFor(material) is { } item ? item.DisplayName ?? item.Name
-        : Content.TryGetVoxelMaterials() is { Available: true } c && RestrictedMaterials.Get(c, material) is { } r ? r.Name
+        : Content.TryGetVoxelMaterials() is { Available: true } c && MaterialList.Get(c, material) is { } r ? r.Name
         : $"material {material}";
 
     private Dictionary<byte, ItemInfo>? Load()

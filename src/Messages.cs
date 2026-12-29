@@ -48,18 +48,21 @@ public sealed record Notice(string Text, byte Kind) : INetMessage<Notice>
 
 /// <summary>Server to player, when it changes: whether they're in build mode, the block material selected there,
 /// whether the blueprint preview holds blocks Replace Material would change, how many replaces they can undo, whether
-/// they may pick a restricted material (creative mode, and the world allows it) and whether the material is one.</summary>
-public sealed record Selection(bool Building, byte Material, string Name, bool PreviewHasBlocks, byte Undos, bool RestrictedAllowed,
-    bool Restricted) : INetMessage<Selection>
+/// they may pick any material from the list (creative mode), also the restricted ones (when the world allows it), and
+/// whether the material is one they picked there.</summary>
+public sealed record Selection(bool Building, byte Material, string Name, bool PreviewHasBlocks, byte Undos, bool PickAllowed,
+    bool RestrictedAllowed, bool Picked) : INetMessage<Selection>
 {
     public void Encode(NetWriter w) =>
-        w.Bool(Building).Byte(Material).String(Name).Bool(PreviewHasBlocks).Byte(Undos).Bool(RestrictedAllowed).Bool(Restricted);
-    public static Selection Decode(ref NetReader r) => new(r.Bool(), r.Byte(), r.String(120), r.Bool(), r.Byte(), r.Bool(), r.Bool());
+        w.Bool(Building).Byte(Material).String(Name).Bool(PreviewHasBlocks).Byte(Undos).Bool(PickAllowed)
+            .Bool(RestrictedAllowed).Bool(Picked);
+    public static Selection Decode(ref NetReader r) => new(r.Bool(), r.Byte(), r.String(120), r.Bool(), r.Byte(), r.Bool(), r.Bool(), r.Bool());
 }
 
-/// <summary>Player to server: replace with this restricted material from now on, or with 0 go back to the build menu's.</summary>
-public sealed record PickMaterial(byte Material) : INetMessage<PickMaterial>
+/// <summary>Player to server: build and replace with this material from now on, or with 0 go back to the build menu's.
+/// <see cref="Sampled"/>: picked with F in the world, which the game answers too, with its own Sample Material.</summary>
+public sealed record PickMaterial(byte Material, bool Sampled) : INetMessage<PickMaterial>
 {
-    public void Encode(NetWriter w) => w.Byte(Material);
-    public static PickMaterial Decode(ref NetReader r) => new(r.Byte());
+    public void Encode(NetWriter w) => w.Byte(Material).Bool(Sampled);
+    public static PickMaterial Decode(ref NetReader r) => new(r.Byte(), r.Bool());
 }
