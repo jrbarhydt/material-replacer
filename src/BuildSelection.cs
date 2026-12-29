@@ -76,10 +76,10 @@ internal sealed class BuildSelection(BlockCatalog blocks, Func<bool> restrictedO
         if (now.Kind == ShapeKind.None) return "Take a building shape first.";
         if (sampled && !entry.Restricted)
         {
-            state.Sample = new Sample(material, Environment.TickCount64 + SampleMs);
             // To find out when the game shows "???" for a material: perhaps when the player never had its item.
             var found = CreativeTools.Found(player);
             log.Info($"player {player.Value}: F on {entry.Name}: its item is {(found is null ? "maybe" : catalog.Get(material)!.PlacingItems.Any(found.Contains) ? "one" : "NOT one")} the player has found");
+            if (!now.Picked || now.Material != material) state.Sample = new Sample(material, Environment.TickCount64 + SampleMs);
             return null;
         }
         Set(player, state, now.Kind, entry, sampled ? "F" : "the list");

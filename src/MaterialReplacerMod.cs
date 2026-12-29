@@ -41,7 +41,8 @@ public sealed class MaterialReplacerMod : Mod
     private string _search = "";                          // the list's search, render thread only
     private volatile int[] _recent = [];                  // the materials picked last, newest first
     private volatile bool _samplePressed;                 // F went down: the draw looks at what's aimed at
-    private KeyListener? _sampleListener;
+    private KeyListener? _sampleListener, _escapeListener;
+    private readonly Dictionary<byte, UiImage?> _pictures = [];   // the mod's own pictures of materials, render thread only
     private const int RecentCount = 6;
     private VoxelMaterialCatalog? _materials;            // read once, for the list's names
 
@@ -79,7 +80,7 @@ public sealed class MaterialReplacerMod : Mod
                 "Pick any material of the game to build and replace with (creative mode)");
             _restrictedWindow = Ui.Window("All Materials", DrawMaterials, new UiWindowOptions
             {
-                Width = 480, Height = 760, StartOpen = false, RememberPlacement = true, PlacementId = "all-materials",
+                Width = 600, Height = 760, StartOpen = false, RememberPlacement = true, PlacementId = "all-materials-list",
             });
             // Build mode is a game screen of its own, where Kiln holds back letter keys unless asked. UpdateKeys
             // switches the keys on only while building, so they never take a key from chat or the rest of the game.
@@ -103,6 +104,15 @@ public sealed class MaterialReplacerMod : Mod
                 return false;
             }, KeyListenFlags.None);
             if (!_sampleListener.Ok) Log.Warn($"F won't pick the material aimed at: {_sampleListener.Reason}");
+            // Escape closes the list, and the game doesn't see it. With one of Kiln's screens open over the list, it's for that.
+            _escapeListener = KeyInput.Listen(p =>
+            {
+                if (!p.Down || p.Repeat || p.Owned || p.VirtualKey != 0x1B) return false;
+                if (_restrictedWindow is not { Open: true } list || Ui.OpenScreens.Count > 0) return false;
+                list.Hide();
+                return true;
+            }, KeyListenFlags.Own);
+            if (!_escapeListener.Ok) Log.Warn($"Escape won't close the material list: {_escapeListener.Reason}");
         }
     }
 
@@ -323,8 +333,8 @@ public sealed class MaterialReplacerMod : Mod
         window.Toggle();
     }
 
-    /// <summary>The list: a tab for each group of materials (it opens on the one for the shape in hand), and a search through
-    /// all of them. Only the rows scroll. A pick is for the kind of shape in hand; it goes to the server and closes the
+    /// <summary>The list: a tab for each group of materials (it opens on the one for the shape in hand), with a section for each
+    /// biome that folds away, and a search through all of them. Only the rows scroll. A pick is for the kind of shape in hand; it goes to the server and closes the
     /// list.</summary>
     private void DrawMaterials(UiDraw ui)
     {
@@ -370,13 +380,19 @@ public sealed class MaterialReplacerMod : Mod
             {
                 var recent = _recent.Select(c => MaterialList.Get(catalog, (byte)c)).OfType<MaterialList.Entry>().Where(InTab).ToList();
                 foreach (var e in recent) Row(e, "recent");
-                if (recent.Count > 0) ui.Separator("All");
-                foreach (var e in all.Where(InTab)) Row(e, "all");
+                if (recent.Count > 0) ui.Spacing();
+                var shown = all.Where(InTab).ToLookup(e => e.Biome);
+                foreach (var biome in MaterialList.Biomes)
+                {
+                    if (!shown.Contains(biome)) continue;
+                    if (!ui.CollapsingHeader($"{biome} ({shown[biome].Count()})##{tabs[_tab]}{biome}", defaultOpen: true)) continue;
+                    foreach (var e in shown[biome].OrderBy(e => e.Name, StringComparer.CurrentCultureIgnoreCase)) Row(e, "all");
+                }
             }
         }
         ui.EndChild();
 
-        // A picture of the block, for those an item places, and the name.
+        // A picture and the name.
         void Row(MaterialList.Entry e, string list)
         {
             var size = 34 * ui.Scale;
@@ -385,18 +401,37 @@ public sealed class MaterialReplacerMod : Mod
                 ui.ItemIcon(item, size);
                 ui.SameLine();
             }
+            else if (PictureOf(e.Cell) is { } picture)
+            {
+                ui.Image(picture, size, size);
+                ui.SameLine();
+            }
             using (ui.PushVar(UiStyleVar.SelectableTextAlign, 0, 0.5f))
                 if (ui.Selectable($"{e.Name}##{list}{e.Cell}", current.Picked && current.Material == e.Cell, 0, size)) Pick(e.Cell);
         }
     }
 
-    /// <summary>The item that places a material: one with a name players see, if there is one.</summary>
+    /// <summary>The item to show for a material: the one that places it (one with a name players see, if there is one), else
+    /// what digging it gives (Copper Ore).</summary>
     private static ItemId? ItemFor(VoxelMaterialCatalog catalog, byte cell)
     {
-        if (catalog.Get(cell) is not { PlacingItems: { Count: > 0 } items }) return null;
+        if (catalog.Get(cell) is not { } material) return null;
+        if (material.PlacingItems is not { Count: > 0 } items) return material.LootItem.Value == 0 ? null : material.LootItem;
         foreach (var i in items)
             if (Items.DisplayName(i) is not null) return i;
         return items[0];
+    }
+
+    /// <summary>The mod's own picture of a material that has no item at all (tools/make_material_icons.py paints them), or
+    /// null.</summary>
+    private UiImage? PictureOf(byte cell)
+    {
+        if (_pictures.TryGetValue(cell, out var known)) return known;
+        using var stream = typeof(MaterialReplacerMod).Assembly.GetManifestResourceStream($"material-{cell}.png");
+        if (stream is null) return _pictures[cell] = null;
+        var png = new byte[stream.Length];
+        stream.ReadExactly(png);
+        return _pictures[cell] = Ui.LoadImage(png);
     }
 
     /// <summary>F in build mode: pick the material aimed at, as the game's own sample can't take every one. Each press is
@@ -417,7 +452,7 @@ public sealed class MaterialReplacerMod : Mod
         Log.Info($"F on material {cell} {e.Name} ({e.Group}{(e.Restricted ? ", no item places it" : "")}), placed by " +
                  $"{(catalog.Get(cell) is { PlacingItems: { Count: > 0 } items } ? string.Join(", ", items.Select(i => $"{i.Value:x8} \"{Items.DisplayName(i) ?? "no name"}\"")) : "nothing")}; " +
                  $"had {(current.Picked ? "picked " : "")}{current.Material} {current.Name}");
-        if (!current.PickAllowed || e.Restricted && !current.RestrictedAllowed || current.Picked && current.Material == cell) return;
+        if (!current.PickAllowed || e.Restricted && (!current.RestrictedAllowed || current.Picked && current.Material == cell)) return;
         // Not one of the list's recent picks: the game's own F usually takes it, and then it's the build menu's.
         if (e.Restricted) Pick(cell, sampled: true);
         else Client.Post(() => Send(new PickMaterial(cell, true)));

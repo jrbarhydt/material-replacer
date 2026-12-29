@@ -12,8 +12,36 @@ internal static class MaterialList
 {
     public enum Group { Blocks, Roofs, Terrain }
 
-    /// <summary>One material on the list: its number, its name, what it is, and whether no item places it.</summary>
-    public readonly record struct Entry(byte Cell, string Name, Group Group, bool Restricted);
+    /// <summary>One material on the list: its number, its name, what it is, whether no item places it, and its biome.</summary>
+    public readonly record struct Entry(byte Cell, string Name, Group Group, bool Restricted, string Biome);
+
+    /// <summary>The list's sections, in the order the game takes a player through the biomes. The biome is the tier of the
+    /// item that places a material, or of what digging it gives; Revelwood and Blackmire share a tier and are told apart by
+    /// hand. A material that isn't here (a later game's, or another mod's) is under Other.</summary>
+    private static readonly (string Biome, byte[] Cells)[] ByBiome =
+    [
+        ("Springlands",
+        [
+            1, 2, 3, 4, 8, 14, 15, 17, 19, 20, 21, 22, 23, 32, 33, 35, 37, 39, 43, 45, 48, 49, 50, 51, 60, 61, 65, 66, 67, 68, 72, 73, 79, 91, 114,
+            130, 133, 138, 143, 147, 149, 155, 163, 166, 167, 172, 173, 174, 175, 177, 182,
+        ]),
+        ("Revelwood", [12, 18, 25, 26, 40, 80, 81, 82, 140, 142, 144, 148, 153, 159, 171, 176, 179, 180]),
+        ("Blackmire", [47, 52, 53, 54, 55, 104, 105, 106, 107, 181, 183, 185]),
+        ("Nomad Highlands", [11, 27, 38, 42, 69, 70, 71, 78, 83, 128, 145, 151, 162, 165, 168, 169, 170, 178, 186]),
+        ("Kindlewastes", [9, 28, 29, 30, 31, 36, 41, 46, 74, 75, 76, 84, 132, 135, 136, 146, 150, 152, 158, 161, 164, 187, 188, 189, 190, 197, 200]),
+        ("Albaneve Summits", [6, 7, 13, 24, 56, 57, 58, 59, 62, 63, 64, 77, 85, 191, 192, 193, 194, 195, 196, 198, 199]),
+        ("Veilwater Basin", [10, 86, 87, 88, 89, 90, 92, 93, 94, 95, 96, 97, 98, 99, 201, 202, 203, 204, 205, 206, 207, 208, 209, 210]),
+        ("Cinder's Cradle", [44, 100, 101, 102, 103, 108, 109, 110, 111, 112, 113, 115, 116, 141, 154, 157, 160, 184, 211, 212]),
+        ("World", [5, 16, 34]),
+        ("Unused", [129, 131, 134, 137, 139, 156]),
+    ];
+
+    private const string Other = "Other";
+
+    public static readonly IReadOnlyList<string> Biomes = [.. ByBiome.Select(b => b.Biome), Other];
+
+    private static readonly Dictionary<byte, string> BiomeOf =
+        ByBiome.SelectMany(b => b.Cells, (b, cell) => (cell, b.Biome)).ToDictionary(x => x.cell, x => x.Biome);
 
     /// <summary>
     /// Names for the restricted ones the game has none for, from a play test on 15 December 2026 (a grid of each, built in creative mode). The world's own effects
@@ -61,7 +89,8 @@ internal static class MaterialList
             var restricted = m.PlacingItems.Count == 0;
             var name = (restricted ? Names.GetValueOrDefault(m.CellId) : null) ?? (string.IsNullOrEmpty(m.Label) ? m.Name : m.Label);
             var n = seen[name] = seen.GetValueOrDefault(name) + 1;
-            list.Add(new Entry((byte)m.CellId, n == 1 ? name : $"{name} {n}", GroupOf(m), restricted));
+            list.Add(new Entry((byte)m.CellId, n == 1 ? name : $"{name} {n}", GroupOf(m), restricted,
+                BiomeOf.GetValueOrDefault((byte)m.CellId, Other)));
         }
         var made = new Cached(catalog, list, list.ToDictionary(e => e.Cell));
         _cached = made;
