@@ -15,17 +15,17 @@ public enum ShapeKind : byte { None, Walls, Roofs, Terrain }
 /// mod's replaces, and through Kiln's HammerMaterials for what the player's hammer places. It lasts until the player picks
 /// another material of that kind in the build menu, or creative mode goes off, or for a restricted one the world's setting
 /// (<paramref name="restrictedOn"/>).
+/// The build menu itself can't be made to show the pick: the game's client takes back any material that isn't on its own
+/// list (what's in the bag and the base's Magic chests) within a tenth of a second. Seen on 28 December 2026 with Kiln's
+/// BuildingInput.Select, and with the game's own material catalog.
 /// </summary>
 internal sealed class BuildSelection(BlockCatalog blocks, Func<bool> restrictedOn, Logger log)
 {
-    public const byte NoSlot = 255;
-
     /// <summary>What the player would build: the material, the shape's item name, the game's cursor entity (the preview of
     /// the shape, which other players see too), whether the material is one they picked from the list, whether they may
-    /// pick one, and whether also a restricted one, the kind of shape, and the action bar slot that holds the shape
-    /// (<see cref="NoSlot"/> when it can't be told).</summary>
+    /// pick one, and whether also a restricted one, and the kind of shape.</summary>
     public readonly record struct Current(bool Building, byte Material, string? Shape = null, uint Cursor = 0, bool Picked = false,
-        bool PickAllowed = false, bool RestrictedAllowed = false, uint ShapeItem = 0, ShapeKind Kind = ShapeKind.None, byte Slot = NoSlot);
+        bool PickAllowed = false, bool RestrictedAllowed = false, uint ShapeItem = 0, ShapeKind Kind = ShapeKind.None);
 
     /// <summary>A material picked from the list, and the build menu's last known one of that kind (an item): another one
     /// there ends the pick, but not before <see cref="AdoptUntil"/>, as the pick itself may change it.</summary>
@@ -77,6 +77,9 @@ internal sealed class BuildSelection(BlockCatalog blocks, Func<bool> restrictedO
         if (sampled && !entry.Restricted)
         {
             state.Sample = new Sample(material, Environment.TickCount64 + SampleMs);
+            // To find out when the game shows "???" for a material: perhaps when the player never had its item.
+            var found = CreativeTools.Found(player);
+            log.Info($"player {player.Value}: F on {entry.Name}: its item is {(found is null ? "maybe" : catalog.Get(material)!.PlacingItems.Any(found.Contains) ? "one" : "NOT one")} the player has found");
             return null;
         }
         Set(player, state, now.Kind, entry, sampled ? "F" : "the list");
@@ -234,9 +237,8 @@ internal sealed class BuildSelection(BlockCatalog blocks, Func<bool> restrictedO
 
         // Without the cursor component we can't tell build mode apart, so count a selected material as enough.
         var building = hasCursor ? shape != 0 : material != 0;
-        var slot = kind == ShapeKind.None || !hasSlots ? NoSlot : SlotWith(player, slots, shape);
 
-        var line = $"cursor {(hasCursor ? $"{shape:x8} {shapeName}" : "unreadable")} ({kind}, bar {(slot == NoSlot ? "?" : slot)}), " +
+        var line = $"cursor {(hasCursor ? $"{shape:x8} {shapeName}" : "unreadable")} ({kind}), " +
                    $"menu {(hasSlots ? $"wall {Describe(wallItem)}, roof {Describe(roofItem)}, terrain {Describe(terrainItem)}" : "unreadable")} -> " +
                    $"{(building ? "building" : "not building")} with {(picked ? "picked " : "")}{blocks.NameOf(material)}";
         if (state.Logged != line)
@@ -245,19 +247,7 @@ internal sealed class BuildSelection(BlockCatalog blocks, Func<bool> restrictedO
             log.Info($"player {player.Value}: {line}");
         }
         return new Current(building, material, shapeName,
-            hasCursor ? cursor.cursorEntityId.id : 0, picked, allowed, restrictedAllowed, shape, kind, slot);
-    }
-
-    /// <summary>The selected action bar slot, when it really holds this shape: a selection sent for another slot would
-    /// put the shape in it.</summary>
-    private static byte SlotWith(EntityId player, Ecs.SlotSelection s, uint shape)
-    {
-        int index = s.actionbarSlotSelection.index;
-        uint b0 = s.actionbarEntityIds[0].id, b1 = s.actionbarEntityIds[1].id;
-        var slots = Items.Read(player)?.Slots ?? [];
-        var bar = slots.Where(x => b0 != 0 && x.Slot.Inventory.Value == b0).OrderBy(x => x.Slot.Index)
-            .Concat(slots.Where(x => b1 != 0 && x.Slot.Inventory.Value == b1).OrderBy(x => x.Slot.Index)).ToList();
-        return index < bar.Count && index < 16 && !bar[index].IsEmpty && bar[index].Item.Value == shape ? (byte)index : NoSlot;
+            hasCursor ? cursor.cursorEntityId.id : 0, picked, allowed, restrictedAllowed, shape, kind);
     }
 
     /// <summary>An item for the log: its id, its name and the material it places.</summary>
