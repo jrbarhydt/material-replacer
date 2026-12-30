@@ -58,7 +58,7 @@ public sealed class MaterialReplacerMod : Mod
         _ = LoadMaterials();
 
         // Raise the version when a message changes.
-        _channel = Network.Channel(ChannelName, "15")
+        _channel = Network.Channel(ChannelName, "16")
             .Register<ReplaceRequest>((m, ctx) => _ = _replacer.Replace(ctx.Player, m), NetDirection.ToServer)
             .Register<UndoRequest>((m, ctx) => _ = _replacer.Undo(ctx.Player, m.ToChests), NetDirection.ToServer)
             .Register<Notice>((m, _) => Hud.Toast(m.Text, (ToastKind)m.Kind), NetDirection.ToClient)
@@ -158,6 +158,17 @@ public sealed class MaterialReplacerMod : Mod
         _ => "walls and floors",
     };
 
+    /// <summary>Logged while testing: what the game (or this mod's <see cref="SelectInMenu"/>) sends when a material is
+    /// picked in the build menu.</summary>
+    [Subscribe]
+    private void OnClientAction(PlayerClientActionEvent e)
+    {
+        if (e.Name != "buildingStockCycleAction" || e.Payload.Length < 20) return;
+        Log.Info($"player {e.Player.Entity.Value}: material action: terrain {Of(4)}, wall {Of(8)}, roof {Of(12)}, overgrowth {Of(16)}");
+
+        string Of(int at) => BitConverter.ToUInt32(e.Payload, at) is not 0 and var id ? Items.Get(new ItemId(id))?.Name ?? $"{id:x8}" : "none";
+    }
+
     /// <summary>What the hammer placed while the player has a material from the list: how many of the cells round the
     /// place hold it, to see that the hammer really built with it.</summary>
     [Subscribe]
@@ -194,7 +205,7 @@ public sealed class MaterialReplacerMod : Mod
             var now = _selection!.Read(player.Entity);
             var message = new Selection(now.Building, now.Material, now.Material == 0 ? "" : _replacer!.NameOf(now.Material),
                 now.Building && _replacer!.PreviewHasBlocks(now), (byte)Math.Min(255, _replacer!.UndoCount(player.Entity)),
-                now.PickAllowed, now.RestrictedAllowed, now.Picked, now.Kind);
+                now.PickAllowed, now.RestrictedAllowed, now.Picked, now.Kind, now.ShapeItem, now.Slot);
             if (_told.TryGetValue(player.Entity, out var had) && had == message) continue;
             if (_channel!.SendTo(player.Entity, message)) _told[player.Entity] = message;
         }
@@ -434,6 +445,51 @@ public sealed class MaterialReplacerMod : Mod
         return _pictures[cell] = Ui.LoadImage(png);
     }
 
+    private BuildingInputRequest? _select;   // main thread and render thread: only its state is read
+
+    /// <summary>Kiln's Select changes only the held shape's own material since 0.2.0-dev.33.44; before, it also changed the
+    /// player's wall or terrain material, and never the roof one.</summary>
+    private static readonly bool SelectWorks =
+        System.Text.RegularExpressions.Regex.Match(Game.KilnVersion, @"^0\.2\.0-dev\.(\d+)\.(\d+)") is not { Success: true } m
+        || (int.Parse(m.Groups[1].Value), int.Parse(m.Groups[2].Value)).CompareTo((33, 44)) >= 0;
+
+    /// <summary>
+    /// Picks the material in the game's build menu too, as the player's own input, so the menu and the preview show it.
+    /// The game keeps it only when the player has the material; the hammer builds with the pick either way. The input also
+    /// names the shape and its action bar slot: the ones in hand, so nothing changes there.
+    /// </summary>
+    private void SelectInMenu(byte cell)
+    {
+        if (_current is not { Slot: not BuildSelection.NoSlot, Shape: not 0 } now || _materials is not { } catalog
+            || MaterialList.Get(catalog, cell) is not { Restricted: false } e || ItemFor(catalog, cell) is not { } item) return;
+        if (!SelectWorks)
+        {
+            Log.Info($"build menu not changed: that needs Kiln 0.2.0-dev.33.44, this is {Game.KilnVersion}");
+            return;
+        }
+        try
+        {
+            if (!BuildingInput.Available)
+            {
+                Log.Info("build menu not changed: Kiln's building input is off");
+                return;
+            }
+            var r = BuildingInput.Select(new ItemId(now.Shape), now.Slot, item);
+            Log.Info($"build menu: selecting {e.Name} ({item.Value:x8}, {e.Group}) with shape {now.Shape:x8} ({now.Kind}) in bar {now.Slot}: " +
+                     $"{(r.Ok ? "sent" : $"{r.Refusal}: {r.Reason}")}");
+            _select = r.Ok ? r.Request : null;
+        }
+        catch (KilnUnavailableException ex) { Log.Info($"build menu not changed: {ex.Message}"); }
+    }
+
+    /// <summary>Logs how the last <see cref="SelectInMenu"/> ended, once.</summary>
+    private void LogSelect()
+    {
+        if (_select is not { } request || request.State is BuildingInputState.Queued or BuildingInputState.Pressed) return;
+        Log.Info($"build menu: the selection ended {request.State}");
+        _select = null;
+    }
+
     /// <summary>F in build mode: pick the material aimed at, as the game's own sample can't take every one. Each press is
     /// logged, to find out for which materials the game shows a question mark for a name.</summary>
     private void Sample()
@@ -455,7 +511,12 @@ public sealed class MaterialReplacerMod : Mod
         if (!current.PickAllowed || e.Restricted && (!current.RestrictedAllowed || current.Picked && current.Material == cell)) return;
         // Not one of the list's recent picks: the game's own F usually takes it, and then it's the build menu's.
         if (e.Restricted) Pick(cell, sampled: true);
-        else Client.Post(() => Send(new PickMaterial(cell, true)));
+        else
+            Client.Post(() =>
+            {
+                Send(new PickMaterial(cell, true));
+                if (!BuildSelection.Fits(current.Kind, e.Group)) SelectInMenu(cell);
+            });
     }
 
     private void Pick(byte material, bool sampled = false)
@@ -468,7 +529,11 @@ public sealed class MaterialReplacerMod : Mod
             _recent = recent;
             Client.Post(() => SaveRecent(recent));
         }
-        Client.Post(() => Send(new PickMaterial(material, sampled)));
+        Client.Post(() =>
+        {
+            Send(new PickMaterial(material, sampled));
+            if (material != 0) SelectInMenu(material);
+        });
     }
 
     private string RecentFile => Path.Combine(Context.DataDirectory, "recent-restricted.txt");
@@ -592,6 +657,7 @@ public sealed class MaterialReplacerMod : Mod
     private void DrawHint(RenderFrameEvent e)
     {
         LogScreen(e.Screen.Hud);
+        LogSelect();
         // Without a material in the build menu there's still the list to pick from, in creative mode.
         var building = _current is { Building: true } c0 && (c0.Material != 0 || c0.PickAllowed) && e.Screen.InGame && BuildingScreen(e.Screen.Hud);
         UpdateKeys(building, e.Screen.Hud);
@@ -608,7 +674,7 @@ public sealed class MaterialReplacerMod : Mod
             return;
         }
         // In the HUD editor, without a selection: the panel as it shows while building.
-        var current = _current ?? new Selection(true, 0, "", true, 0, false, false, false, ShapeKind.Walls);
+        var current = _current ?? new Selection(true, 0, "", true, 0, false, false, false, ShapeKind.Walls, 0, BuildSelection.NoSlot);
 
         var mode = Mode;
         var useful = mode == ReplaceMode.Shape

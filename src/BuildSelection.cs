@@ -15,17 +15,20 @@ public enum ShapeKind : byte { None, Walls, Roofs, Terrain }
 /// mod's replaces, and through Kiln's HammerMaterials for what the player's hammer places. It lasts until the player picks
 /// another material of that kind in the build menu, or creative mode goes off, or for a restricted one the world's setting
 /// (<paramref name="restrictedOn"/>).
-/// The build menu itself can't be made to show the pick: the game's client takes back any material that isn't on its own
-/// list (what's in the bag and the base's Magic chests) within a tenth of a second. Seen on 28 December 2026 with Kiln's
-/// BuildingInput.Select, and with the game's own material catalog.
+/// The mod selects the pick in the build menu too (MaterialReplacerMod.SelectInMenu), but the game's client takes back any
+/// material that isn't on its own list (what's in the bag and the base's Magic chests) within a tenth of a second. Seen on
+/// 28 December 2026 with Kiln's BuildingInput.Select, and with the game's own material catalog.
 /// </summary>
 internal sealed class BuildSelection(BlockCatalog blocks, Func<bool> restrictedOn, Logger log)
 {
+    public const byte NoSlot = 255;
+
     /// <summary>What the player would build: the material, the shape's item name, the game's cursor entity (the preview of
     /// the shape, which other players see too), whether the material is one they picked from the list, whether they may
-    /// pick one, and whether also a restricted one, and the kind of shape.</summary>
+    /// pick one, and whether also a restricted one, the kind of shape, and the action bar slot that holds the shape
+    /// (<see cref="NoSlot"/> when it can't be told).</summary>
     public readonly record struct Current(bool Building, byte Material, string? Shape = null, uint Cursor = 0, bool Picked = false,
-        bool PickAllowed = false, bool RestrictedAllowed = false, uint ShapeItem = 0, ShapeKind Kind = ShapeKind.None);
+        bool PickAllowed = false, bool RestrictedAllowed = false, uint ShapeItem = 0, ShapeKind Kind = ShapeKind.None, byte Slot = NoSlot);
 
     /// <summary>A material picked from the list, and the build menu's last known one of that kind (an item): another one
     /// there ends the pick, but not before <see cref="AdoptUntil"/>, as the pick itself may change it.</summary>
@@ -79,12 +82,21 @@ internal sealed class BuildSelection(BlockCatalog blocks, Func<bool> restrictedO
             // To find out when the game shows "???" for a material: perhaps while the player never picked its item up.
             log.Info($"player {player.Value}: F on {entry.Name}: what the player knows of its item: " +
                      string.Join(", ", catalog.Get(material)!.PlacingItems.Select(i => KnownOf(player, i))));
-            if (!now.Picked || now.Material != material) state.Sample = new Sample(material, Environment.TickCount64 + SampleMs);
-            return null;
+            if (now.Picked && now.Material == material) return null;
+            // The game's own F never takes a material of another type than the shape's ("Unsuitable material").
+            if (Fits(now.Kind, entry.Group))
+            {
+                state.Sample = new Sample(material, Environment.TickCount64 + SampleMs);
+                return null;
+            }
         }
         Set(player, state, now.Kind, entry, sampled ? "F" : "the list");
         return null;
     }
+
+    /// <summary>Whether the game itself builds this kind of shape with this type of material.</summary>
+    public static bool Fits(ShapeKind kind, MaterialList.Group group) => (kind, group) is (ShapeKind.Walls, MaterialList.Group.Blocks)
+        or (ShapeKind.Roofs, MaterialList.Group.Roofs) or (ShapeKind.Terrain, MaterialList.Group.Terrain);
 
     private void Set(EntityId player, State state, ShapeKind kind, MaterialList.Entry entry, string from)
     {
@@ -238,7 +250,9 @@ internal sealed class BuildSelection(BlockCatalog blocks, Func<bool> restrictedO
         // Without the cursor component we can't tell build mode apart, so count a selected material as enough.
         var building = hasCursor ? shape != 0 : material != 0;
 
-        var line = $"cursor {(hasCursor ? $"{shape:x8} {shapeName}" : "unreadable")} ({kind}), " +
+        var slot = kind == ShapeKind.None || !hasSlots ? NoSlot : SlotWith(player, slots, shape);
+
+        var line = $"cursor {(hasCursor ? $"{shape:x8} {shapeName}" : "unreadable")} ({kind}, bar {(slot == NoSlot ? "?" : slot)}), " +
                    $"menu {(hasSlots ? $"wall {Describe(wallItem)}, roof {Describe(roofItem)}, terrain {Describe(terrainItem)}" : "unreadable")} -> " +
                    $"{(building ? "building" : "not building")} with {(picked ? "picked " : "")}{blocks.NameOf(material)}";
         if (state.Logged != line)
@@ -247,7 +261,19 @@ internal sealed class BuildSelection(BlockCatalog blocks, Func<bool> restrictedO
             log.Info($"player {player.Value}: {line}");
         }
         return new Current(building, material, shapeName,
-            hasCursor ? cursor.cursorEntityId.id : 0, picked, allowed, restrictedAllowed, shape, kind);
+            hasCursor ? cursor.cursorEntityId.id : 0, picked, allowed, restrictedAllowed, shape, kind, slot);
+    }
+
+    /// <summary>The selected action bar slot, when it really holds this shape: a selection sent for another slot would
+    /// put the shape in it.</summary>
+    private static byte SlotWith(EntityId player, Ecs.SlotSelection s, uint shape)
+    {
+        int index = s.actionbarSlotSelection.index;
+        uint b0 = s.actionbarEntityIds[0].id, b1 = s.actionbarEntityIds[1].id;
+        var slots = Items.Read(player)?.Slots ?? [];
+        var bar = slots.Where(x => b0 != 0 && x.Slot.Inventory.Value == b0).OrderBy(x => x.Slot.Index)
+            .Concat(slots.Where(x => b1 != 0 && x.Slot.Inventory.Value == b1).OrderBy(x => x.Slot.Index)).ToList();
+        return index < bar.Count && index < 16 && !bar[index].IsEmpty && bar[index].Item.Value == shape ? (byte)index : NoSlot;
     }
 
     /// <summary>For the log: the game's marks of an item for this player (picked up 1, used 2, inspected 4).</summary>
