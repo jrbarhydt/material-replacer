@@ -574,6 +574,7 @@ public sealed class MaterialReplacerMod : Mod
     private const float HintLeft = 0.2951f;
     private const float PanelBottom = 0.2318f;
     private const float PanelPad = 0.0075f;     // inside the panel, round the lines
+    private const float WithMax = 0.2750f;      // the "Building with" line: as wide as fits before the game's hints on the right
     private const float PanelRound = 0.0070f;
     private const float RowStep = 0.0222f;
     private const float CapHeight = 0.0152f;
@@ -693,7 +694,12 @@ public sealed class MaterialReplacerMod : Mod
         }
 
         // A material picked from the list: the game's menu and preview may show another, so say what gets built.
-        var with = current.Picked ? $"Building with: {current.Name}" : null;
+        // A long name gets a line of its own, and smaller letters if it's still too wide: the game's own hints are to the right.
+        var (h, box) = HintBox(e);
+        float WithWidth(string text) => Write(e, h, 0, 0, text, TextSize * h, Gold, draw: false);
+        string[] with = !current.Picked ? [] : [$"Building with: {current.Name}"];
+        if (with.Length > 0 && WithWidth(with[0]) > WithMax * h) with = ["Building with:", current.Name];
+        var withSize = TextSize * h * Math.Min(1f, with.Length == 0 ? 1f : WithMax * h / Math.Max(1f, with.Max(WithWidth)));
 
         // Its width is the widest any of its lines can be, so it doesn't jump when the mode changes.
         float Widest(float u)
@@ -704,20 +710,20 @@ public sealed class MaterialReplacerMod : Mod
                 w = Math.Max(w, Line(e, u, 0, 0, _replaceKey, "Shift+F", "Replace Material", true, draw: false));
                 w = Math.Max(w, Line(e, u, 0, 0, _replaceKey, "Shift+F", "Replace All", true, draw: false));
             }
-            if (with is not null) w = Math.Max(w, Write(e, u, 0, 0, with, TextSize * u, Gold, draw: false));
+            foreach (var text in with) w = Math.Max(w, Write(e, u, 0, 0, text, withSize, Gold, draw: false));
             return w;
         }
-        var (h, box) = HintBox(e);
         if (_hintPanel is { IsVisible: false } && box is not null && !arranging) return;
         var widest = Widest(h);
         var left = box is { } b ? b.X + PanelPad * h : e.Width / 2f + HintLeft * h;
         var bottom = box is { } c ? c.Y + c.Height : e.Height - PanelBottom * h;
-        var top = bottom - (2 * PanelPad + (lines.Count + (with is null ? 0 : 1)) * RowStep) * h;
+        var top = bottom - (2 * PanelPad + (lines.Count + with.Length) * RowStep) * h;
         e.Draw.FillRect(left - PanelPad * h, top, left + widest + PanelPad * h, bottom, PanelFill, PanelRound * h);
         e.Draw.Rect(left - PanelPad * h, top, left + widest + PanelPad * h, bottom, PanelEdge, 1f, PanelRound * h);
         for (var i = 0; i < lines.Count; i++)
             Line(e, h, left, bottom - (PanelPad + RowStep / 2 + i * RowStep) * h, lines[i].Key, lines[i].Fallback, lines[i].Text, lines[i].Bright, draw: true);
-        if (with is not null) Write(e, h, left, bottom - (PanelPad + RowStep / 2 + lines.Count * RowStep) * h, with, TextSize * h, Gold);
+        for (var i = 0; i < with.Length; i++)
+            Write(e, h, left, bottom - (PanelPad + RowStep / 2 + (lines.Count + with.Length - 1 - i) * RowStep) * h, with[i], withSize, Gold);
     }
 
     /// <summary>Room for the panel's usual three lines, for its box in Kiln's HUD layout. In creative mode the All
