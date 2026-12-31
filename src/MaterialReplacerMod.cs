@@ -45,6 +45,8 @@ public sealed class MaterialReplacerMod : Mod
     private readonly Dictionary<byte, UiImage?> _pictures = [];   // the mod's own pictures of materials, render thread only
     private const int RecentCount = 6;
     private VoxelMaterialCatalog? _materials;            // read once, for the list's names
+    private MenuMaterials? _menu;                         // the game's build menu, in the player's game
+    private uint _currentSession;                         // the client world _current is from
 
     public override void OnLoad()
     {
@@ -62,7 +64,7 @@ public sealed class MaterialReplacerMod : Mod
             .Register<ReplaceRequest>((m, ctx) => _ = _replacer.Replace(ctx.Player, m), NetDirection.ToServer)
             .Register<UndoRequest>((m, ctx) => _ = _replacer.Undo(ctx.Player, m.ToChests), NetDirection.ToServer)
             .Register<Notice>((m, _) => Hud.Toast(m.Text, (ToastKind)m.Kind), NetDirection.ToClient)
-            .Register<Selection>((m, _) => _current = m, NetDirection.ToClient)
+            .Register<Selection>((m, _) => (_current, _currentSession) = (m, Client.ClientWorldSession), NetDirection.ToClient)
             .Register<PickMaterial>((m, ctx) => Context.Scheduler.Post(() => Choose(ctx.Player, m)), NetDirection.ToServer);
 
         Context.Tick.Post += (in TickInfo tick) =>
@@ -93,6 +95,7 @@ public sealed class MaterialReplacerMod : Mod
             // pressed) and Undo on L3, which the game leaves free in build mode.
             PadHints.GiveDefault(Log, Context.DataDirectory, _replaceKey, "Pad:RT+RS");
             PadHints.GiveDefault(Log, Context.DataDirectory, _undoKey, "Pad:RT+LS");
+            _menu = new MenuMaterials(Log);
             Events.On<RenderFrameEvent>(DrawHint);
             PadHints.Start(Log);
             _recent = LoadRecent();
@@ -424,7 +427,7 @@ public sealed class MaterialReplacerMod : Mod
 
     /// <summary>The item to show for a material: the one that places it (one with a name players see, if there is one), else
     /// what digging it gives (Copper Ore).</summary>
-    private static ItemId? ItemFor(VoxelMaterialCatalog catalog, byte cell)
+    internal static ItemId? ItemFor(VoxelMaterialCatalog catalog, byte cell)
     {
         if (catalog.Get(cell) is not { } material) return null;
         if (material.PlacingItems is not { Count: > 0 } items) return material.LootItem.Value == 0 ? null : material.LootItem;
@@ -455,13 +458,16 @@ public sealed class MaterialReplacerMod : Mod
 
     /// <summary>
     /// Picks the material in the game's build menu too, as the player's own input, so the menu and the preview show it.
-    /// The game keeps it only when the player has the material; the hammer builds with the pick either way. The input also
-    /// names the shape and its action bar slot: the ones in hand, so nothing changes there.
+    /// Only a material of the shape's own type: with another one selected there's no preview and nothing is placed, so the
+    /// menu keeps its material and the hammer alone gets the pick. The game keeps the selection only when its list has the
+    /// material: what the player has, or what <see cref="MenuMaterials"/> added. The input also names the shape and its
+    /// action bar slot: the ones in hand, so nothing changes there.
     /// </summary>
     private void SelectInMenu(byte cell)
     {
         if (_current is not { Slot: not BuildSelection.NoSlot, Shape: not 0 } now || _materials is not { } catalog
-            || MaterialList.Get(catalog, cell) is not { Restricted: false } e || ItemFor(catalog, cell) is not { } item) return;
+            || MaterialList.Get(catalog, cell) is not { Restricted: false } e || !BuildSelection.Fits(now.Kind, e.Group)
+            || ItemFor(catalog, cell) is not { } item) return;
         if (!SelectWorks)
         {
             Log.Info($"build menu not changed: that needs Kiln 0.2.0-dev.33.44, this is {Game.KilnVersion}");
@@ -511,12 +517,7 @@ public sealed class MaterialReplacerMod : Mod
         if (!current.PickAllowed || e.Restricted && (!current.RestrictedAllowed || current.Picked && current.Material == cell)) return;
         // Not one of the list's recent picks: the game's own F usually takes it, and then it's the build menu's.
         if (e.Restricted) Pick(cell, sampled: true);
-        else
-            Client.Post(() =>
-            {
-                Send(new PickMaterial(cell, true));
-                if (!BuildSelection.Fits(current.Kind, e.Group)) SelectInMenu(cell);
-            });
+        else Client.Post(() => Send(new PickMaterial(cell, true)));
     }
 
     private void Pick(byte material, bool sampled = false)
@@ -662,6 +663,9 @@ public sealed class MaterialReplacerMod : Mod
         // Without a material in the build menu there's still the list to pick from, in creative mode.
         var building = _current is { Building: true } c0 && (c0.Material != 0 || c0.PickAllowed) && e.Screen.InGame && BuildingScreen(e.Screen.Hud);
         UpdateKeys(building, e.Screen.Hud);
+        // Not tied to the screen: taking the materials out would lose one selected there that the player doesn't have.
+        _menu?.Update(_current is { PickAllowed: true } && Client.ClientWorldSession == _currentSession, _materials);
+        _menu?.Check(building ? _current!.Kind : ShapeKind.None);
         if (_samplePressed)
         {
             _samplePressed = false;
