@@ -41,6 +41,9 @@ public sealed class MaterialReplacerMod : Mod
     private string _search = "";                          // the list's search, render thread only
     private volatile int[] _recent = [];                  // the materials picked last, newest first
     private volatile bool _samplePressed;                 // F went down: the draw looks at what's aimed at
+    private volatile bool _sampleHeld;                    // and isn't up yet
+    private volatile int _unnamed;                        // the material the server said has no name for this player, or 0
+    private int _nameAsked;                               // the material asked about while F is held, render thread only
     private KeyListener? _sampleListener, _escapeListener;
     private readonly Dictionary<byte, UiImage?> _pictures = [];   // the mod's own pictures of materials, render thread only
     private const int RecentCount = 6;
@@ -60,12 +63,14 @@ public sealed class MaterialReplacerMod : Mod
         _ = LoadMaterials();
 
         // Raise the version when a message changes.
-        _channel = Network.Channel(ChannelName, "16")
+        _channel = Network.Channel(ChannelName, "17")
             .Register<ReplaceRequest>((m, ctx) => _ = _replacer.Replace(ctx.Player, m), NetDirection.ToServer)
             .Register<UndoRequest>((m, ctx) => _ = _replacer.Undo(ctx.Player, m.ToChests), NetDirection.ToServer)
             .Register<Notice>((m, _) => Hud.Toast(m.Text, (ToastKind)m.Kind), NetDirection.ToClient)
             .Register<Selection>((m, _) => (_current, _currentSession) = (m, Client.ClientWorldSession), NetDirection.ToClient)
-            .Register<PickMaterial>((m, ctx) => Context.Scheduler.Post(() => Choose(ctx.Player, m)), NetDirection.ToServer);
+            .Register<PickMaterial>((m, ctx) => Context.Scheduler.Post(() => Choose(ctx.Player, m)), NetDirection.ToServer)
+            .Register<AskName>((m, ctx) => Context.Scheduler.Post(() => AnswerName(ctx.Player, m.Material)), NetDirection.ToServer)
+            .Register<NameKnown>((m, _) => _unnamed = m.Known ? 0 : m.Material, NetDirection.ToClient);
 
         Context.Tick.Post += (in TickInfo tick) =>
         {
@@ -103,7 +108,9 @@ public sealed class MaterialReplacerMod : Mod
             // the game, and pick what's aimed at (Sample).
             _sampleListener = KeyInput.Listen(p =>
             {
-                if (p.Down && !p.Repeat && !p.TextInput && p.VirtualKey == 0x46 && p.Mods == KeyMods.None) _samplePressed = true;
+                if (p.VirtualKey != 0x46) return false;
+                if (!p.Down) _sampleHeld = false;
+                else if (!p.Repeat && !p.TextInput && p.Mods == KeyMods.None) _samplePressed = _sampleHeld = true;
                 return false;
             }, KeyListenFlags.None);
             if (!_sampleListener.Ok) Log.Warn($"F won't pick the material aimed at: {_sampleListener.Reason}");
@@ -152,6 +159,13 @@ public sealed class MaterialReplacerMod : Mod
     private void Choose(EntityId player, PickMaterial m)
     {
         if (_selection!.Choose(player, m.Material, m.Sampled) is { } no) Tell(player, no, ToastKind.Warning);
+    }
+
+    private void AnswerName(EntityId player, byte material)
+    {
+        var known = BuildSelection.PickedUp(player, material);
+        Log.Info($"player {player.Value}: F held on material {material}: {(known ? "picked up before, the game names it" : "never picked up, the mod names it")}");
+        _channel!.SendTo(player, new NameKnown(material, known));
     }
 
     private static string KindName(ShapeKind kind) => kind switch
@@ -676,6 +690,7 @@ public sealed class MaterialReplacerMod : Mod
             _samplePressed = false;
             if (building && !e.MenuOpen && !e.Capturing) Sample();
         }
+        DrawSampleName(e, building && !e.MenuOpen && !e.Capturing);
         RegisterHints(e, u => HintsWidth(e, u), 3, "Material Replacer keys", HintLeft - PanelPad, 0);
         var arranging = HintsArranging();
         if (!arranging && (!building || _current is null || e.MenuOpen || e.Capturing))
@@ -733,6 +748,33 @@ public sealed class MaterialReplacerMod : Mod
             Line(e, h, left, bottom - (PanelPad + RowStep / 2 + i * RowStep) * h, lines[i].Key, lines[i].Fallback, lines[i].Text, lines[i].Bright, draw: true);
         for (var i = 0; i < with.Length; i++)
             Write(e, h, left, bottom - (PanelPad + RowStep / 2 + (lines.Count + with.Length - 1 - i) * RowStep) * h, with[i], withSize, Gold);
+    }
+
+    // The game's "???" at 1440 high starts 140 px right of the screen's middle, level with it.
+    private const float NameLeft = 0.097f;
+    private const float NameHeight = 0.034f;
+    private static readonly Color NameFill = new(8, 12, 22, 240);
+
+    /// <summary>The game writes "???" by the crosshair for a material the character never picked up. While F is held, its
+    /// name goes over that. It's only drawn: nothing of the character changes, so no block or recipe unlocks.</summary>
+    private void DrawSampleName(RenderFrameEvent e, bool building)
+    {
+        if (!_sampleHeld || !building || _materials is not { } catalog
+            || !Crosshair.TryGet(out var hit) || !hit.IsHit || hit.VoxelMaterial is not { } cell || cell == 0)
+        {
+            (_nameAsked, _unnamed) = (0, 0);
+            return;
+        }
+        if (_nameAsked != cell)
+        {
+            _nameAsked = cell;
+            Client.Post(() => Send(new AskName(cell)));
+        }
+        if (_unnamed != cell || MaterialList.Get(catalog, cell) is not { } entry) return;
+        float h = e.Height, size = TextSize * h * 1.15f, left = e.Width / 2f + NameLeft * h, mid = e.Height / 2f;
+        var width = e.Draw.MeasureText(entry.Name, size).Width;
+        e.Draw.FillRect(left - PanelPad * h, mid - NameHeight / 2 * h, left + width + 2 * PanelPad * h, mid + NameHeight / 2 * h, NameFill, PanelRound * h);
+        Write(e, h, left, mid, entry.Name, size, White);
     }
 
     /// <summary>Room for the panel's usual three lines, for its box in Kiln's HUD layout. In creative mode the All

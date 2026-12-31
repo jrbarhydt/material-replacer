@@ -94,6 +94,14 @@ internal sealed class BuildSelection(BlockCatalog blocks, Func<bool> restrictedO
         return null;
     }
 
+    /// <summary>Whether the player's character ever picked up an item that places this material. A material no item places
+    /// never was. When that can't be read, yes: the game's own label is left alone.</summary>
+    public static bool PickedUp(EntityId player, byte material)
+    {
+        if (!Knowledge.Available || Content.TryGetVoxelMaterials() is not { Available: true } catalog || catalog.Get(material) is not { } m) return true;
+        return m.PlacingItems.Any(i => ((Knowledge.Get(player, i.Value)?.Value ?? 0) & 1) != 0);
+    }
+
     /// <summary>Whether the game itself builds this kind of shape with this type of material.</summary>
     public static bool Fits(ShapeKind kind, MaterialList.Group group) => (kind, group) is (ShapeKind.Walls, MaterialList.Group.Blocks)
         or (ShapeKind.Roofs, MaterialList.Group.Roofs) or (ShapeKind.Terrain, MaterialList.Group.Terrain);

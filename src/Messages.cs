@@ -68,3 +68,17 @@ public sealed record PickMaterial(byte Material, bool Sampled) : INetMessage<Pic
     public void Encode(NetWriter w) => w.Byte(Material).Bool(Sampled);
     public static PickMaterial Decode(ref NetReader r) => new(r.Byte(), r.Bool());
 }
+
+/// <summary>Player to server, while F is held: did my character ever pick up what places this material?</summary>
+public sealed record AskName(byte Material) : INetMessage<AskName>
+{
+    public void Encode(NetWriter w) => w.Byte(Material);
+    public static AskName Decode(ref NetReader r) => new(r.Byte());
+}
+
+/// <summary>Server to player: the answer. Where it's no, the game writes "???" for the name.</summary>
+public sealed record NameKnown(byte Material, bool Known) : INetMessage<NameKnown>
+{
+    public void Encode(NetWriter w) => w.Byte(Material).Bool(Known);
+    public static NameKnown Decode(ref NetReader r) => new(r.Byte(), r.Bool());
+}

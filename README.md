@@ -23,6 +23,8 @@ The keys work in build mode only. You can change them in the Kiln menu (Insert),
 
 In creative mode the build menu lists every material that suits the shape in your hand, also ones you have none of: every block for walls and floors, every roof material for roofs, and every terrain for terrain shapes. Pick them there as usual. Needs Kiln 0.2.0-dev.33.45 or later.
 
+Where the game shows "???" for a material your character never picked up, holding F shows its name. Nothing is unlocked by it.
+
 The game's menu can't mix types, such as a roof out of stone blocks or a wall out of soil. For that, press **Ctrl+L** in build mode and pick the material from the All Materials list, or aim at it in the world and press F. Your hammer then builds with it, and Shift+F replaces with it. The build menu and the preview still show the material selected there, so look at the "Building with:" line in the hint. Picking another material in the build menu, or leaving creative mode, goes back.
 
 The list is sorted into blocks, roofs and terrain, with a section for each biome, your recent picks on top and a search.
