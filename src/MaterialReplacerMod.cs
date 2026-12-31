@@ -44,6 +44,7 @@ public sealed class MaterialReplacerMod : Mod
     private volatile bool _sampleHeld;                    // and isn't up yet
     private volatile int _unnamed;                        // the material the server said has no name for this player, or 0
     private int _nameAsked;                               // the material asked about while F is held, render thread only
+    private EntityId? _objectLogged;                      // the object without a material F was held on, render thread only
     private KeyListener? _sampleListener, _escapeListener;
     private readonly Dictionary<byte, UiImage?> _pictures = [];   // the mod's own pictures of materials, render thread only
     private const int RecentCount = 6;
@@ -756,13 +757,25 @@ public sealed class MaterialReplacerMod : Mod
     private static readonly Color NameFill = new(8, 12, 22, 240);
 
     /// <summary>The game writes "???" by the crosshair for a material the character never picked up. While F is held, its
-    /// name goes over that. It's only drawn: nothing of the character changes, so no block or recipe unlocks.</summary>
+    /// name goes over that, or "Not a block" on an object. It's only drawn: nothing of the character changes, so no block or
+    /// recipe unlocks.</summary>
     private void DrawSampleName(RenderFrameEvent e, bool building)
     {
-        if (!_sampleHeld || !building || _materials is not { } catalog
-            || !Crosshair.TryGet(out var hit) || !hit.IsHit || hit.VoxelMaterial is not { } cell || cell == 0)
+        if (!_sampleHeld || !building || _materials is not { } catalog || !Crosshair.TryGet(out var hit) || !hit.IsHit)
+        {
+            (_nameAsked, _unnamed, _objectLogged) = (0, 0, null);
+            return;
+        }
+        // An object, such as a stone pedestal of the world's: it isn't made of a material, so there's nothing to sample.
+        if (hit.VoxelMaterial is not { } cell || cell == 0)
         {
             (_nameAsked, _unnamed) = (0, 0);
+            if (_objectLogged != hit.Entity)
+            {
+                _objectLogged = hit.Entity;
+                LogObject(hit.Entity);
+            }
+            DrawOverName(e, "Not a block");
             return;
         }
         if (_nameAsked != cell)
@@ -770,11 +783,27 @@ public sealed class MaterialReplacerMod : Mod
             _nameAsked = cell;
             Client.Post(() => Send(new AskName(cell)));
         }
-        if (_unnamed != cell || MaterialList.Get(catalog, cell) is not { } entry) return;
+        if (_unnamed == cell && MaterialList.Get(catalog, cell) is { } entry) DrawOverName(e, entry.Name);
+    }
+
+    /// <summary>Logged while testing: what the object is, where this game runs the world.</summary>
+    private void LogObject(EntityId entity) => Context.Scheduler.Post(() =>
+    {
+        try
+        {
+            // Part of the world's scenery has no entity.
+            var what = entity == EntityId.None || !World.Available ? "" : Build.Prop(entity) is { } p ? $": {p.DisplayName} ({p.TemplateName})" : ": not a prop";
+            Log.Info($"F held on an object without a material, entity {entity.Value}{what}");
+        }
+        catch (Exception ex) { Log.Info($"F held on an object without a material, entity {entity.Value}: {ex.GetType().Name}: {ex.Message}"); }
+    });
+
+    private static void DrawOverName(RenderFrameEvent e, string name)
+    {
         float h = e.Height, size = TextSize * h * 1.15f, left = e.Width / 2f + NameLeft * h, mid = e.Height / 2f;
-        var width = e.Draw.MeasureText(entry.Name, size).Width;
+        var width = e.Draw.MeasureText(name, size).Width;
         e.Draw.FillRect(left - PanelPad * h, mid - NameHeight / 2 * h, left + width + 2 * PanelPad * h, mid + NameHeight / 2 * h, NameFill, PanelRound * h);
-        Write(e, h, left, mid, entry.Name, size, White);
+        Write(e, h, left, mid, name, size, White);
     }
 
     /// <summary>Room for the panel's usual three lines, for its box in Kiln's HUD layout. In creative mode the All
