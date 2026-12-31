@@ -1,7 +1,7 @@
 {
   "id": "material-replacer",
   "name": "Material Replacer",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Replace the material of blocks and terrain you've already built. In build mode, press Shift+F to turn what's inside the blueprint into the material you have selected, a terrain material with a shape from the terrain row (Ctrl+M: everything connected to what you aim at). Costs what building it by hand would and gives the old material back, or is free in creative mode.",
   "license": "MIT",
   "apiVersion": "0.2.62",
@@ -12,6 +12,18 @@
     "repository": "jrbarhydt/material-replacer"
   },
   "changelog": [
+    {
+      "version": "0.6.0",
+      "date": "2026-12-31",
+      "notes": [
+        "In creative mode, the build menu lists every material that suits the shape in your hand, also ones you have none of. Needs Kiln 0.2.0-dev.33.45 or later.",
+        "In creative mode, mix types: build a roof out of stone blocks or a wall out of soil. Pick the material with Ctrl+L, or aim at it and press F. The preview still shows the build menu's material, so look at the \"Building with:\" line in the hint.",
+        "Ctrl+L now opens All Materials: every material by biome, with sections that fold, pictures, a search and your recent picks. Escape closes it.",
+        "Holding F shows a material's name where the game wrote \"???\" because the world hasn't unlocked it yet. It only shows the name; nothing is unlocked.",
+        "Replacing works however far you fly from your character in build mode. It said \"That's too far away\" before. Thanks to BocaDelLobo0 for the request.",
+        "Replace Material uses the game's own shape sizes, so it fits shapes that are bigger or smaller than their names say."
+      ]
+    },
     {
       "version": "0.5.0",
       "date": "2026-12-16",
