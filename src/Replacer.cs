@@ -34,7 +34,6 @@ internal sealed class Replacer(BlockCatalog blocks, BuildSelection selection, Fu
     public const string Label = "material replace";
     private const float DefaultReach = 12f;      // metres, when a request's reach makes no sense
     private const float AimSearch = 0.5f;        // how far from the aimed point the aimed block may be
-    private const double MaxReach = 40;          // metres from the player; the game's crosshair reaches 31 at most
     private const float MaxSpread = 40f;         // metres: Replace All's box is then 161 cells a side, inside Kiln's
                                                  // 4,194,304 cells a box (48 m made 193 a side, and Kiln refused it)
     private const double SliceMs = 4;            // Replace All looks this long a tick, then waits for the next one
@@ -294,10 +293,9 @@ internal sealed class Replacer(BlockCatalog blocks, BuildSelection selection, Fu
             tell(player, "Can't find the blueprint to replace with. Point the hammer at what you want to replace.", ToastKind.Info);
             return null;
         }
-        log.Info($"player {player.Value}: blueprint {preview.How}");
         var box = CellBox.FromCorners(preview.Lo, preview.Hi);
         var middle = Build.CenterOf(new CellPos((preview.Lo.X + preview.Hi.X) / 2, (preview.Lo.Y + preview.Hi.Y) / 2, (preview.Lo.Z + preview.Hi.Z) / 2));
-        if (TooFar(player, middle)) return null;
+        log.Info($"player {player.Value}: blueprint {preview.How}, {Away(player, middle)}");
         if (!await Build.Load(box, TimeSpan.FromSeconds(5)) || !Build.TryRead(box, out var before))
         {
             tell(player, "That part of the world isn't loaded yet. Try again.", ToastKind.Warning);
@@ -387,7 +385,6 @@ internal sealed class Replacer(BlockCatalog blocks, BuildSelection selection, Fu
             tell(player, $"That's already {NameOf(to)}.", ToastKind.Info);
             return null;
         }
-        if (TooFar(player, m.At)) return null;
 
         // How far to look: the player's setting, held to the world's limit.
         var limit = limits();
@@ -439,7 +436,7 @@ internal sealed class Replacer(BlockCatalog blocks, BuildSelection selection, Fu
 
         var home = Bases.At(CellCentre(box, seed))?.Id ?? BaseId.None;
         log.Info($"player {player.Value}: Replace All on {NameOf(m.From)} at ({m.At.X:0.00}, {m.At.Y:0.00}, {m.At.Z:0.00}), " +
-                 $"reach {reach:0.#} m{asked}, {(home.IsNone ? "in no base" : $"in base {home.Value.ToString()[..8]}")}");
+                 $"reach {reach:0.#} m{asked}, {Away(player, m.At)}, {(home.IsNone ? "in no base" : $"in base {home.Value.ToString()[..8]}")}");
         var mask = new bool[before.Length];
         var world = new bool[before.Length];
         var seedIsWorld = own == BlockProvenance.Natural;
@@ -796,12 +793,10 @@ internal sealed class Replacer(BlockCatalog blocks, BuildSelection selection, Fu
         (-1, 1, 1), (-1, 1, -1), (-1, -1, 1), (-1, -1, -1),
     ];
 
-    private bool TooFar(EntityId player, WorldPosition at)
-    {
-        if (Players.Find(player)?.Position is not { } stand || Distance(stand, at) <= MaxReach) return false;
-        tell(player, "That's too far away.", ToastKind.Warning);
-        return true;
-    }
+    /// <summary>For the log only: how far off a replace is. There's no limit, because the character stays behind in build
+    /// fly mode; aiming reaches 31 m from the camera at most.</summary>
+    private static string Away(EntityId player, WorldPosition at) =>
+        Players.Find(player)?.Position is { } stand ? $"{Distance(stand, at):0} m from the character" : "character not found";
 
     private void Remember(EntityId player, Done done)
     {
