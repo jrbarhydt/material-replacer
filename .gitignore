@@ -4,3 +4,5 @@ obj/
 .vs/
 nexus/
 kiln.publish.json
+AGENTS.md
+CLAUDE.md
