@@ -22,10 +22,12 @@
 
   <ItemGroup>
     <!-- The Kiln parts the mod uses. They load from kiln\host at run time, so they are never copied into the mod. -->
-    <KilnRef Include="Blocks;Build;Client;Content;Game;Gameplay;Items;Network;Players;Quests;Rules;Ui;World" />
+    <KilnRef Include="Blocks;Build;Client;Content;Game;Gameplay;Hooks;Items;Network;Players;Quests;Rules;Ui;World" />
     <!-- Pictures for the materials no item has one for (tools\make_material_icons.py paints them). -->
     <EmbeddedResource Include="art\*.png" LogicalName="%(Filename)%(Extension)" />
     <None Include="kiln.mod.json" CopyToOutputDirectory="PreserveNewest" />
+    <!-- The place in the game's code that SampleName.cs hooks. -->
+    <None Include="sigdb\client.json" CopyToOutputDirectory="PreserveNewest" />
     <!-- The mod's icon in Kiln's menus: a 256 x 256 PNG at the mod folder's root (enshrouded-dev\tools\icon.py makes it). -->
     <None Include="mod-icon.png" Condition="Exists('mod-icon.png')" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
@@ -45,6 +47,7 @@
       <ModFile Include="$(OutDir)mod-icon.png" Condition="Exists('$(OutDir)mod-icon.png')" />
     </ItemGroup>
     <Copy SourceFiles="@(ModFile)" DestinationFolder="$(KilnDir)\mods\$(KilnModId)" />
+    <Copy SourceFiles="$(OutDir)sigdb\client.json" DestinationFolder="$(KilnDir)\mods\$(KilnModId)\sigdb" />
     <Message Importance="high" Text="Copied $(KilnModId) to $(KilnDir)\mods\$(KilnModId)" />
   </Target>
 
@@ -65,6 +68,7 @@
     </ItemGroup>
     <RemoveDir Directories="$(KilnPackStage)" />
     <Copy SourceFiles="@(PackFile)" DestinationFolder="$(KilnPackStage)$(KilnModId)" />
+    <Copy SourceFiles="$(OutDir)sigdb\client.json" DestinationFolder="$(KilnPackStage)$(KilnModId)\sigdb" />
     <MakeDir Directories="$(KilnPackageOutputPath)" />
     <ZipDirectory SourceDirectory="$(KilnPackStage)" DestinationFile="$(KilnPackZip)" Overwrite="true" />
     <Message Importance="high" Text="Packed $(KilnPackZip)" />

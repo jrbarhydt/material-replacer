@@ -1,0 +1,15 @@
+{
+  "format": 1,
+  "side": "client",
+  "comment": "SampleNameKnown: in the game client's UI update, the instruction that stores whether this world knows the material aimed at with Sample Material (mov [rsi+1],al). The label by the crosshair, doMaterialSamplingCursor, is the only reader; it writes ??? when it's 0. Found on client 27410447 at 0x24ba7d.",
+  "symbols": {
+    "material-replacer/SampleNameKnown": {
+      "find": [
+        {
+          "pattern": "40 0F B6 D7 49 8B CE E8 ?? ?? ?? ?? 88 46 01 48 8B 45 ?? 44 3A 38 75 ?? 40 0F B6 D7 49 8B CE E8 ?? ?? ?? ?? 84 C0",
+          "offset": 12
+        }
+      ]
+    }
+  }
+}
