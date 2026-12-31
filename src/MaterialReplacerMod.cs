@@ -515,9 +515,14 @@ public sealed class MaterialReplacerMod : Mod
                  $"{(catalog.Get(cell) is { PlacingItems: { Count: > 0 } items } ? string.Join(", ", items.Select(i => $"{i.Value:x8} \"{Items.DisplayName(i) ?? "no name"}\"")) : "nothing")}; " +
                  $"had {(current.Picked ? "picked " : "")}{current.Material} {current.Name}");
         if (!current.PickAllowed || e.Restricted && (!current.RestrictedAllowed || current.Picked && current.Material == cell)) return;
-        // Not one of the list's recent picks: the game's own F usually takes it, and then it's the build menu's.
         if (e.Restricted) Pick(cell, sampled: true);
-        else Client.Post(() => Send(new PickMaterial(cell, true)));
+        // Not one of the list's recent picks. The game's own F may not take a material the player has none of, so it's
+        // selected in the build menu too, for the menu and the preview to show it.
+        else Client.Post(() =>
+        {
+            Send(new PickMaterial(cell, true));
+            SelectInMenu(cell);
+        });
     }
 
     private void Pick(byte material, bool sampled = false)

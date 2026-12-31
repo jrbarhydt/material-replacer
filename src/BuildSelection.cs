@@ -15,9 +15,9 @@ public enum ShapeKind : byte { None, Walls, Roofs, Terrain }
 /// mod's replaces, and through Kiln's HammerMaterials for what the player's hammer places. It lasts until the player picks
 /// another material of that kind in the build menu, or creative mode goes off, or for a restricted one the world's setting
 /// (<paramref name="restrictedOn"/>).
-/// The mod selects the pick in the build menu too (MaterialReplacerMod.SelectInMenu), but the game's client takes back any
-/// material that isn't on its own list (what's in the bag and the base's Magic chests) within a tenth of a second. Seen on
-/// 28 December 2026 with Kiln's BuildingInput.Select, and with the game's own material catalog.
+/// The mod selects the pick in the build menu too (MaterialReplacerMod.SelectInMenu), when the material is of the shape's
+/// type. The game keeps it only when its list has it: what's in the bag and the base's Magic chests, and in creative mode
+/// every material (MenuMaterials).
 /// </summary>
 internal sealed class BuildSelection(BlockCatalog blocks, Func<bool> restrictedOn, Logger log)
 {
@@ -34,7 +34,7 @@ internal sealed class BuildSelection(BlockCatalog blocks, Func<bool> restrictedO
     /// there ends the pick, but not before <see cref="AdoptUntil"/>, as the pick itself may change it.</summary>
     private readonly record struct Pick(byte Material, bool Restricted, uint MenuItem, long AdoptUntil);
 
-    /// <summary>F on a material the build menu can hold: the game's own Sample Material gets until <see cref="Due"/>.</summary>
+    /// <summary>F on a material the build menu can hold: the menu gets until <see cref="Due"/> to take it.</summary>
     private readonly record struct Sample(byte Material, long Due);
 
     /// <summary>One player's picks, and what their hammer was told.</summary>
@@ -216,7 +216,7 @@ internal sealed class BuildSelection(BlockCatalog blocks, Func<bool> restrictedO
             if (kindItem != 0 && (byte)Build.MaterialOf(kindItem) == sample.Material)
             {
                 state.Sample = null;
-                End(player, state, kind, "the game's F took the material");
+                End(player, state, kind, "F, and the menu took it");
                 log.Info($"player {player.Value}: F: the build menu has material {sample.Material} for {kind}");
             }
             else if (time >= sample.Due)
